@@ -1,7 +1,7 @@
 #--------------------------------------------
 # file: cardbotrc.py  (example)
 # desc: Config for "Gabriel" (cardbot.py).
-#       Copy to  Bots/config/cardbotrc.py
+#       Copy to config/cardbotrc.py
 #       and fill in the real values.
 #--------------------------------------------
 
@@ -26,5 +26,5 @@ AUTO_WATCH_DISABLED_CHAT_IDS = []
 # Verbose logging (INFO instead of WARNING).
 DEBUG_MODE = False
 
-# Base dir for logs/ (defaults to the Bots/ repo root).
+# Base dir for logs/ (defaults to the Gabriel repository root).
 # BASE_DIR = "~/cardbot"

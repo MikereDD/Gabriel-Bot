@@ -1,0 +1,52 @@
+# Private configuration
+config/cardbotrc.py
+cardbotrc.py
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Gabriel runtime
+cache/
+logs/
+*.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+
+# Secrets and keys
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Archives / temporary artifacts
+*.zip
+*.7z
+*.tar
+*.tar.gz
+*.tmp
+*.bak
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

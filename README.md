@@ -1,157 +1,183 @@
-# 📰 Gabriel (CardBot)
+# Gabriel
 
-> A typezerø Project
-> Built for real-world use, not perfection.
+<p align="center">
+  <img src="assets/gabriel-avatar.png" alt="Gabriel" width="320">
+</p>
 
-![Version](https://img.shields.io/badge/version-v0.9.0-blue) ![Python](https://img.shields.io/badge/python-3.10+-blue) ![License](https://img.shields.io/badge/license-WTFPL-lightgrey)
+<p align="center">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.9.0-blue">
+  <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Telegram-26A5E4">
+  <img alt="Rendering" src="https://img.shields.io/badge/rendering-Pillow-5A45FF">
+  <img alt="Metadata" src="https://img.shields.io/badge/metadata-Open%20Graph-0A66C2">
+  <img alt="License" src="https://img.shields.io/badge/license-Typezer%E2%88%85%20All%20Rights%20Reserved-8B0000">
+</p>
 
----
+**Gabriel** is a Telegram link-card bot that turns shared articles and social posts into clean, readable preview cards. It watches for links, extracts useful metadata, renders a custom image in memory, and replies with a polished preview while keeping group noise low.
 
-# 🚀 Overview
+> **Source available, not open source.** Gabriel is publicly viewable for transparency and collaboration, but reuse, redistribution, repackaging, commercial use, and derivative distribution require written permission. See [LICENSE.md](LICENSE.md).
 
-Gabriel is a Telegram-native link-preview bot focused on:
+## What Gabriel does
 
-- clean Open Graph card rendering
-- low-noise group interaction
-- metadata-aware previews
-- passive link watching
-- operational reliability
+The core pipeline is deliberately small:
 
-Gabriel accepts input from:
-
-- Telegram commands
-- pasted/shared links
-- forwarded links
-- group auto-watch
-
-Pipeline:
-
-```
-Link → Fetch → Extract OG → Render Card → Reply
+```text
+Link → Fetch → Extract metadata → Render card → Reply
 ```
 
----
+Gabriel currently supports:
 
-# ✨ Features
+- automatic link detection in Telegram groups
+- explicit links sent by command or direct message
+- Open Graph and Twitter Card metadata extraction
+- title and meta-description fallbacks
+- custom Pillow-rendered cards with a dark cyan/teal visual identity
+- source favicons and domain labels
+- hero-image validation, cover cropping, and text-only fallback
+- post-oriented layouts for X/Twitter and Telegram links
+- richer X quote-post rendering through the syndication endpoint, with normal metadata fallback
+- inline color emoji when a compatible system font is available
+- up to four full post images
+- tracking-parameter cleanup for displayed links
+- per-chat 30-second deduplication
+- owner-only private-chat access
+- per-chat automatic-watch opt-out
+- native-media detection so Gabriel does not duplicate Telegram's existing media
+- owner `/status` and `/clean` operational commands
 
-## 🖼️ Card Rendering
+## Privacy and behavior
 
-- Open Graph / Twitter Card extraction
-- Pillow-rendered preview card
-- dark theme, cyan→teal accent
-- favicon source-chip next to the domain
-- hero image cover-crop with gradient blend into the body (1.92:1)
-- title and blurb wrapping with ellipsis
-- text-only fallback for tiny or missing images
-- post-aware layout for X/Twitter and Telegram (t.me): post text as the focus, author/channel byline, avatar chip
-- inline color emoji (flags, etc.) via Noto Color Emoji
-- X quote tweets: nested quoted/replied-to tweet, real avatars, and verified badges (via X syndication, with OG fallback)
-- multiple whole images per post (up to 4), stacked under the poster; full post text (no early truncation)
+Gabriel is intentionally different from Kokabiel's command-only privacy model: **automatic group link watching is part of Gabriel's purpose**. Telegram Privacy Mode therefore has to be disabled for groups where automatic link detection is expected to work.
 
----
+Gabriel does not need to archive ordinary group conversation to build cards. It reacts to messages containing supported links and keeps only a short in-memory deduplication record. Runtime logs are written locally according to the configured base directory.
 
-## 🤖 Telegram-Native UX
+For deployments where automatic watching is not wanted, add the chat ID to `AUTO_WATCH_DISABLED_CHAT_IDS`.
 
-- automatic group link detection
-- owner-only private chats
-- per-chat auto-watch opt-out
-- native-media skip (won't card a message that already has media)
-- 30s per-chat dedupe
-- silent failure in groups, notify in DMs
+## Commands
 
----
+| Command | Access | Purpose |
+|---|---|---|
+| `/start` | Users | Show Gabriel's introduction and usage |
+| `/help` | Users | Alias for `/start` |
+| `/status` | Owner | Show log/cache/dedup status |
+| `/clean` | Owner | Clear cache, truncate the log, and reset dedup state |
 
-## 🧠 Metadata Layer
+## Requirements
 
-- og:title / og:description / og:image
-- `<title>` and meta-description fallbacks
-- whitespace normalization
-- tracking-param stripping (utm_*, fbclid, gclid, …)
-- relative image URL resolution
-- HTML content-type validation
+- Python 3.10 or newer
+- Telegram bot token from BotFather
+- `python-telegram-bot` 21+
+- `httpx`
+- Beautiful Soup 4
+- Pillow
+- `regex`
+- DejaVu fonts recommended
+- Noto Color Emoji recommended for color emoji rendering
 
----
+Install the Python dependencies:
 
-## ⚙️ Config & Ops
-
-- `cardbotrc.py` loader (shared `config/` dir)
-- `CARDBOT_TOKEN` env fallback
-- file + stream logging
-- off-thread card rendering
-- `HTTPXRequest` timeouts
-
----
-
-# 🎛️ Commands
-
-```
-/start
-/help
-/status   (owner only)
-/clean    (owner only)
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
 ```
 
----
+On Arch Linux, the recommended system fonts are:
 
-# 📦 Setup
-
-Install (shared venv on the Pi):
-
-```
-venv/bin/pip install -r requirements.txt
+```bash
 sudo pacman -S ttf-dejavu noto-fonts-emoji
 ```
 
-Config — copy the example and fill it in:
+## Configuration
 
-```
-cp cardbotrc.example.py ../config/cardbotrc.py
-```
+Create the private configuration file from the checked-in example:
 
-Set `BOT_TOKEN` (from @BotFather) and `ALLOWED_USER_ID` (your numeric Telegram
-ID — DM @userinfobot). For group watching, set the bot's BotFather privacy to
-**Disable**.
-
-Run:
-
-```
-venv/bin/python cardbot.py
+```bash
+mkdir -p config
+cp config/cardbotrc.example.py config/cardbotrc.py
+chmod 600 config/cardbotrc.py
 ```
 
----
+At minimum, configure:
 
-# 📚 Notes & Version History
+- `BOT_TOKEN` — token issued by BotFather
+- `ALLOWED_USER_ID` — Telegram numeric user ID of Gabriel's owner
 
-Full release notes:
+`CARDBOT_TOKEN` can provide the token through the environment instead of the config file. For an external config file, set `GABRIEL_CONFIG` to its path.
 
+Configuration resolution order is:
+
+1. `GABRIEL_CONFIG`, when set
+2. `./config/cardbotrc.py` in the standalone Gabriel repository
+3. legacy `../config/cardbotrc.py` for older deployments
+
+Real credentials and runtime configuration are intentionally ignored by Git.
+
+## Telegram setup
+
+Create the bot with BotFather and configure the token privately. If Gabriel should automatically detect links in a group, disable BotFather Privacy Mode for Gabriel.
+
+Gabriel's owner ID controls private-chat access and the operational commands. Group behavior can be tuned with the allow lists and auto-watch exclusions in the config file.
+
+## Running
+
+From the repository root:
+
+```bash
+source .venv/bin/activate
+python cardbot.py
 ```
-CHANGELOG.md
+
+By default, logs are stored below the configured `BASE_DIR`; the cache directory lives at `./cache/` and is normally empty because rendered cards are sent directly from memory.
+
+## Repository layout
+
+```text
+Gabriel/
+├── assets/
+│   └── gabriel-avatar.png
+├── config/
+│   └── cardbotrc.example.py
+├── docs/
+│   └── ATTRIBUTION.md
+├── cardbot.py
+├── CHANGELOG.md
+├── LICENSE.md
+├── README.md
+├── requirements.txt
+└── SECURITY.md
 ```
 
-[View the changelog »](https://github.com/MikereDD/It-Works-On-My-Machine/blob/main/Bots/cardbot/CHANGELOG.md)
+## Rendering notes
 
----
+Gabriel prefers page-provided Open Graph/Twitter metadata and falls back to normal HTML title/description fields. Small or invalid hero images are skipped rather than enlarged into poor-quality artwork.
 
-# 📌 Philosophy
+X/Twitter posts can use an unofficial syndication endpoint for richer author, quote-post, verification, and media information. That endpoint can change or disappear without notice; Gabriel retains a normal metadata fallback so the whole bot does not depend on it.
 
+## Development and validation
+
+Before committing changes, at minimum run:
+
+```bash
+python -m py_compile cardbot.py config/cardbotrc.example.py
 ```
-Make it work
-→ Make it better
-→ Make it clean
-→ Make it smart
-→ Make it disciplined
-→ Give control
-```
 
----
+For a full validation, install the requirements in a clean virtual environment and start Gabriel with a private test configuration. Do not commit tokens, owner IDs, logs, cache contents, or a populated `cardbotrc.py`.
 
-# 🧑‍💻 Author
+## Changelog
 
-Mike Redd  
-typezerø Projects
+See [CHANGELOG.md](CHANGELOG.md) for the full version history.
 
----
+## Attribution
 
-# 📜 License
+Gabriel depends on several third-party libraries and public metadata mechanisms. See [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md) for project acknowledgements and dependency/license guidance.
 
-WTFPL
+## Security
+
+Please do not publish bot tokens, private configuration, logs containing sensitive URLs, or Telegram identifiers in issues. See [SECURITY.md](SECURITY.md).
+
+## License
+
+Copyright © 2026 **Typezer∅**. All rights reserved.
+
+The source is provided for viewing, evaluation, issue reporting, and contribution to this repository. No general permission is granted to redistribute, republish, sell, repackage, sublicense, or distribute modified versions. See [LICENSE.md](LICENSE.md) for the controlling terms.

@@ -1,6 +1,6 @@
 #--------------------------------------------
 # file: cardbot.py
-# author: Mike Redd
+# author: Typezer∅
 # version: 0.9.0
 # created: 2026-06-18
 # updated: 2026-06-18
@@ -50,13 +50,31 @@ from telegram.request import HTTPXRequest
 
 # ── Private Config ───────────────────────────────────────────
 APP_DIR = Path(__file__).resolve().parent
-ROOT_DIR = APP_DIR.parent
-CONFIG_DIR = ROOT_DIR / "config"
-CONFIG_FILE = CONFIG_DIR / "cardbotrc.py"
 
-if not CONFIG_FILE.exists():
-    raise RuntimeError(f"Missing config file: {CONFIG_FILE}")
+# Standalone repositories use ./config/cardbotrc.py.  GABRIEL_CONFIG can
+# point to any external file, and the historical sibling ../config path is
+# retained as a migration fallback for older deployments.
+def _resolve_config_file() -> Path:
+    override = os.environ.get("GABRIEL_CONFIG")
+    candidates = []
+    if override:
+        candidates.append(Path(os.path.expandvars(os.path.expanduser(override))))
+    candidates.extend([
+        APP_DIR / "config" / "cardbotrc.py",
+        APP_DIR.parent / "config" / "cardbotrc.py",
+    ])
+    for candidate in candidates:
+        candidate = candidate.resolve()
+        if candidate.is_file():
+            return candidate
+    searched = "\n  - ".join(str(p.resolve()) for p in candidates)
+    raise RuntimeError(
+        "Gabriel configuration was not found. Checked:\n  - " + searched +
+        "\nCopy config/cardbotrc.example.py to config/cardbotrc.py or set GABRIEL_CONFIG."
+    )
 
+CONFIG_FILE = _resolve_config_file()
+CONFIG_DIR = CONFIG_FILE.parent
 sys.path.insert(0, str(CONFIG_DIR))
 try:
     import cardbotrc
@@ -72,7 +90,7 @@ ALLOW_ALL_USERS = getattr(cardbotrc, "ALLOW_ALL_USERS", False)
 AUTO_WATCH_DISABLED_CHAT_IDS = set(getattr(cardbotrc, "AUTO_WATCH_DISABLED_CHAT_IDS", []))
 DEBUG_MODE = getattr(cardbotrc, "DEBUG_MODE", False)
 
-_configured_base = getattr(cardbotrc, "BASE_DIR", ROOT_DIR)
+_configured_base = getattr(cardbotrc, "BASE_DIR", APP_DIR)
 BASE_DIR = Path(os.path.expandvars(os.path.expanduser(str(_configured_base)))).resolve()
 
 if not BOT_TOKEN:

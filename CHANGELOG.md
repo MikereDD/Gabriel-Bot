@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Prepared Gabriel for its standalone public repository with a rebuilt README, project avatar, controlled Typezer∅ source-available license, security guidance, attribution notes, and a hardened `.gitignore`.
+- Configuration now prefers `GABRIEL_CONFIG` or the standalone `config/cardbotrc.py` location while retaining the historical sibling `../config/cardbotrc.py` path as a migration fallback.
+- Public project attribution now uses the Typezer∅ identity.
+
+
 ## [0.9.0] - 2026-06-19
 
 ### Fixed
@@ -179,24 +185,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   private chats owner-only (or allow-listed), per-chat opt-out via
   `AUTO_WATCH_DISABLED_CHAT_IDS`, and passive watch skipped on messages that
   already carry native Telegram media.
-- `cardbotrc.py` config loader (shared `Bots/config/` dir) with a
+- `cardbotrc.py` config loader (originally using the shared parent-repo config directory) with a
   `CARDBOT_TOKEN` environment-variable fallback for the token.
 - File + stream logging at the standard `asctime | levelname | name | message`
   format; log level follows `DEBUG_MODE`.
 - Card rendering runs in a worker thread to avoid blocking the event loop;
   `HTTPXRequest` timeouts configured for Telegram I/O.
 
-[Unreleased]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.9.0...HEAD
-[0.9.0]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.8.3...cardbot-v0.9.0
-[0.8.3]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.8.2...cardbot-v0.8.3
-[0.8.2]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.8.1...cardbot-v0.8.2
-[0.8.1]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.8.0...cardbot-v0.8.1
-[0.8.0]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.7.1...cardbot-v0.8.0
-[0.7.1]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.7.0...cardbot-v0.7.1
-[0.7.0]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.6.0...cardbot-v0.7.0
-[0.6.0]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.5.0...cardbot-v0.6.0
-[0.5.0]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.4.0...cardbot-v0.5.0
-[0.4.0]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.3.0...cardbot-v0.4.0
-[0.3.0]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.2.0...cardbot-v0.3.0
-[0.2.0]: https://github.com/MikereDD/It-Works-On-My-Machine/compare/cardbot-v0.1.0...cardbot-v0.2.0
-[0.1.0]: https://github.com/MikereDD/It-Works-On-My-Machine/releases/tag/cardbot-v0.1.0
+[Unreleased]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.9.0...HEAD
+[0.9.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.8.3...cardbot-v0.9.0
+[0.8.3]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.8.2...cardbot-v0.8.3
+[0.8.2]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.8.1...cardbot-v0.8.2
+[0.8.1]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.8.0...cardbot-v0.8.1
+[0.8.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.7.1...cardbot-v0.8.0
+[0.7.1]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.7.0...cardbot-v0.7.1
+[0.7.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.6.0...cardbot-v0.7.0
+[0.6.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.5.0...cardbot-v0.6.0
+[0.5.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.4.0...cardbot-v0.5.0
+[0.4.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.3.0...cardbot-v0.4.0
+[0.3.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.2.0...cardbot-v0.3.0
+[0.2.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.1.0...cardbot-v0.2.0
+[0.1.0]: https://github.com/MikereDD/Gabriel-Bot/releases/tag/cardbot-v0.1.0
