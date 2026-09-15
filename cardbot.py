@@ -21,6 +21,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import (
@@ -559,7 +560,8 @@ FG_FOOT = (120, 128, 146)
 
 def render_post_card(author, handle, text, domain,
                      avatar: Image.Image | None = None,
-                     images=None, verified=None) -> bytes:
+                     images=None, verified=None,
+                     return_layout=False):
     """Post layout: author + @handle byline, post text, then the whole image(s)."""
     name_font = _load_font(True, 32)
     handle_font = _load_font(False, 25)
@@ -610,8 +612,12 @@ def render_post_card(author, handle, text, domain,
 
     # whole image(s), stacked under the post
     yy = text_bottom + 20
+    media_rect = None
     for im in imgs:
-        _paste_rounded(card, im, PAD_X + (inner_w - im.width) // 2, yy, 16)
+        ix = PAD_X + (inner_w - im.width) // 2
+        if media_rect is None:
+            media_rect = (ix, yy, im.width, im.height)
+        _paste_rounded(card, im, ix, yy, 16)
         yy += im.height + gap
 
     # footer source
@@ -619,7 +625,15 @@ def render_post_card(author, handle, text, domain,
 
     buf = io.BytesIO()
     card.convert("RGB").save(buf, format="PNG")
-    return buf.getvalue()
+    png = buf.getvalue()
+
+    if return_layout:
+        return png, {
+            "card_size": (CARD_W, card_h),
+            "media_rect": media_rect,
+        }
+
+    return png
 
 
 QBG = (28, 30, 38)
@@ -1161,6 +1175,120 @@ def probe_media(path: Path):
         "has_audio": audio is not None,
         "size_bytes": size_bytes,
     }
+
+
+def render_animated_post_card(
+    author,
+    handle,
+    text,
+    domain,
+    source_media: Path,
+    avatar: Image.Image | None = None,
+    poster: Image.Image | None = None,
+    verified=None,
+    output_path: Path | None = None,
+):
+    """Render a Gabriel post card whose media region contains moving video."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        log.warning("ffmpeg was not found on PATH")
+        return None
+
+    if poster is None:
+        log.warning("animated card requires a poster image for layout")
+        return None
+
+    shell_png, layout = render_post_card(
+        author,
+        handle,
+        text,
+        domain,
+        avatar=avatar,
+        images=[poster],
+        verified=verified,
+        return_layout=True,
+    )
+
+    media_rect = layout.get("media_rect")
+    if not media_rect:
+        log.warning("animated card has no media layout rectangle")
+        return None
+
+    x, y, width, height = media_rect
+
+    if output_path is None:
+        raise ValueError("output_path is required")
+
+    with tempfile.TemporaryDirectory(prefix="gabriel-render-") as tmp:
+        shell_path = Path(tmp) / "shell.png"
+        shell_path.write_bytes(shell_png)
+
+        # Overlay the moving source exactly where Pillow placed its poster.
+        # scale preserves the source aspect ratio; the dimensions come from
+        # the same Pillow layout that renders Gabriel's static cards.
+        radius = 16
+        mask_expr = (
+            f"if(lt(X,{radius})*lt(Y,{radius}),"
+            f"if(lte((X-{radius})*(X-{radius})+(Y-{radius})*(Y-{radius}),{radius * radius}),255,0),"
+            f"if(gt(X,W-{radius}-1)*lt(Y,{radius}),"
+            f"if(lte((X-(W-{radius}-1))*(X-(W-{radius}-1))+(Y-{radius})*(Y-{radius}),{radius * radius}),255,0),"
+            f"if(lt(X,{radius})*gt(Y,H-{radius}-1),"
+            f"if(lte((X-{radius})*(X-{radius})+(Y-(H-{radius}-1))*(Y-(H-{radius}-1)),{radius * radius}),255,0),"
+            f"if(gt(X,W-{radius}-1)*gt(Y,H-{radius}-1),"
+            f"if(lte((X-(W-{radius}-1))*(X-(W-{radius}-1))+(Y-(H-{radius}-1))*(Y-(H-{radius}-1)),{radius * radius}),255,0),"
+            f"255))))"
+        )
+
+        filter_graph = (
+            f"[1:v]scale={width}:{height}:flags=lanczos,format=rgba[media];"
+            f"color=white:s={width}x{height},format=gray,"
+            f"geq=lum='{mask_expr}'[mask];"
+            f"[media][mask]alphamerge[rounded];"
+            f"[0:v][rounded]overlay={x}:{y}:shortest=1[outv]"
+        )
+
+        command = [
+            ffmpeg,
+            "-y",
+            "-loop", "1",
+            "-i", str(shell_path),
+            "-i", str(source_media),
+            "-filter_complex", filter_graph,
+            "-map", "[outv]",
+            "-map", "1:a?",
+            "-c:v", "libx264",
+            "-preset", "medium",
+            "-crf", "18",
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart",
+            "-shortest",
+        ]
+
+        source_probe = probe_media(source_media)
+        if source_probe and source_probe.get("has_audio"):
+            command.extend([
+                "-c:a", "aac",
+                "-b:a", "160k",
+            ])
+        else:
+            command.append("-an")
+
+        command.append(str(output_path))
+
+        try:
+            subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=120,
+            )
+        except Exception as e:  # noqa: BLE001
+            output_path.unlink(missing_ok=True)
+            log.warning("animated card render failed: %s", e)
+            return None
+
+    return output_path if output_path.is_file() else None
 
 
 async def fetch_image(url: str | None):
