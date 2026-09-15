@@ -5,7 +5,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.10.0] - 2026-09-15
+
+### Added
+- Added animated Gabriel cards for X/Twitter GIF-style media.
+- Added Gabriel-branded X/Twitter video cards with audio preservation when present.
+- Added moving-media download, probing, temporary-file handling, and FFmpeg-based compositing.
+- Added static poster fallback when animated/video acquisition or rendering fails.
 
 ### Changed
 - Prepared Gabriel for its standalone public repository with a rebuilt README, project avatar, controlled Typezer∅ source-available license, security guidance, attribution notes, and a hardened `.gitignore`.
@@ -192,7 +198,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Card rendering runs in a worker thread to avoid blocking the event loop;
   `HTTPXRequest` timeouts configured for Telegram I/O.
 
-[Unreleased]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.9.0...HEAD
+[Unreleased]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.9.0...v0.10.0
 [0.9.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.8.3...cardbot-v0.9.0
 [0.8.3]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.8.2...cardbot-v0.8.3
 [0.8.2]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.8.1...cardbot-v0.8.2
