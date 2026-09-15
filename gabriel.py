@@ -1,5 +1,5 @@
 #--------------------------------------------
-# file: cardbot.py
+# file: gabriel.py
 # author: Typezer∅
 # version: 0.9.0
 # created: 2026-06-18
@@ -55,7 +55,7 @@ from telegram.request import HTTPXRequest
 # ── Private Config ───────────────────────────────────────────
 APP_DIR = Path(__file__).resolve().parent
 
-# Standalone repositories use ./config/cardbotrc.py.  GABRIEL_CONFIG can
+# Standalone repositories use ./config/gabrielrc.py.  GABRIEL_CONFIG can
 # point to any external file, and the historical sibling ../config path is
 # retained as a migration fallback for older deployments.
 def _resolve_config_file() -> Path:
@@ -64,8 +64,8 @@ def _resolve_config_file() -> Path:
     if override:
         candidates.append(Path(os.path.expandvars(os.path.expanduser(override))))
     candidates.extend([
-        APP_DIR / "config" / "cardbotrc.py",
-        APP_DIR.parent / "config" / "cardbotrc.py",
+        APP_DIR / "config" / "gabrielrc.py",
+        APP_DIR.parent / "config" / "gabrielrc.py",
     ])
     for candidate in candidates:
         candidate = candidate.resolve()
@@ -74,32 +74,32 @@ def _resolve_config_file() -> Path:
     searched = "\n  - ".join(str(p.resolve()) for p in candidates)
     raise RuntimeError(
         "Gabriel configuration was not found. Checked:\n  - " + searched +
-        "\nCopy config/cardbotrc.example.py to config/cardbotrc.py or set GABRIEL_CONFIG."
+        "\nCopy config/gabrielrc.example.py to config/gabrielrc.py or set GABRIEL_CONFIG."
     )
 
 CONFIG_FILE = _resolve_config_file()
 CONFIG_DIR = CONFIG_FILE.parent
 sys.path.insert(0, str(CONFIG_DIR))
 try:
-    import cardbotrc
+    import gabrielrc
 except Exception as e:
     raise RuntimeError(f"Failed to load config file {CONFIG_FILE}: {e}")
 
-# Token may live in cardbotrc.py or the CARDBOT_TOKEN env var (env wins if rc blank).
-BOT_TOKEN = getattr(cardbotrc, "BOT_TOKEN", "") or os.environ.get("CARDBOT_TOKEN", "")
-OWNER_ID = getattr(cardbotrc, "ALLOWED_USER_ID", 0)
-ADMIN_USERS = set(getattr(cardbotrc, "ADMIN_USERS", [OWNER_ID]) or [OWNER_ID])
-ALLOWED_USERS = set(getattr(cardbotrc, "ALLOWED_USERS", [OWNER_ID]) or [OWNER_ID])
-ALLOW_ALL_USERS = getattr(cardbotrc, "ALLOW_ALL_USERS", False)
-AUTO_WATCH_DISABLED_CHAT_IDS = set(getattr(cardbotrc, "AUTO_WATCH_DISABLED_CHAT_IDS", []))
-DEBUG_MODE = getattr(cardbotrc, "DEBUG_MODE", False)
+# Token may live in gabrielrc.py or the GABRIEL_TOKEN env var (env wins if rc blank).
+BOT_TOKEN = getattr(gabrielrc, "BOT_TOKEN", "") or os.environ.get("GABRIEL_TOKEN", "")
+OWNER_ID = getattr(gabrielrc, "ALLOWED_USER_ID", 0)
+ADMIN_USERS = set(getattr(gabrielrc, "ADMIN_USERS", [OWNER_ID]) or [OWNER_ID])
+ALLOWED_USERS = set(getattr(gabrielrc, "ALLOWED_USERS", [OWNER_ID]) or [OWNER_ID])
+ALLOW_ALL_USERS = getattr(gabrielrc, "ALLOW_ALL_USERS", False)
+AUTO_WATCH_DISABLED_CHAT_IDS = set(getattr(gabrielrc, "AUTO_WATCH_DISABLED_CHAT_IDS", []))
+DEBUG_MODE = getattr(gabrielrc, "DEBUG_MODE", False)
 
-_configured_base = getattr(cardbotrc, "BASE_DIR", APP_DIR)
+_configured_base = getattr(gabrielrc, "BASE_DIR", APP_DIR)
 BASE_DIR = Path(os.path.expandvars(os.path.expanduser(str(_configured_base)))).resolve()
 
 if not BOT_TOKEN:
     raise RuntimeError(
-        f"BOT_TOKEN is missing in {CONFIG_FILE} (or set CARDBOT_TOKEN env). "
+        f"BOT_TOKEN is missing in {CONFIG_FILE} (or set GABRIEL_TOKEN env). "
         "Paste the token BotFather gave you."
     )
 if not OWNER_ID:
@@ -111,7 +111,7 @@ if not OWNER_ID:
 # ── Paths ────────────────────────────────────────────────────
 LOG_DIR = BASE_DIR / "logs"
 LOG_DIR.mkdir(parents=True, exist_ok=True)
-LOG_FILE = LOG_DIR / "cardbot.log"
+LOG_FILE = LOG_DIR / "gabriel.log"
 
 # Anything Gabriel ever writes to disk goes here (cards are sent from memory,
 # so this is normally empty). /clean wipes it.
@@ -126,7 +126,7 @@ logging.basicConfig(
         logging.StreamHandler(sys.stdout),
     ],
 )
-log = logging.getLogger("cardbot")
+log = logging.getLogger("gabriel")
 log.setLevel(logging.INFO if DEBUG_MODE else logging.WARNING)
 
 # ── Card layout / theme  (dark, cyan->teal accent) ───────────

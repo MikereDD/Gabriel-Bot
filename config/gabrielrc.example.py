@@ -1,12 +1,13 @@
 #--------------------------------------------
-# file: cardbotrc.py  (example)
-# desc: Config for "Gabriel" (cardbot.py).
-#       Copy to config/cardbotrc.py
-#       and fill in the real values.
+# file: gabrielrc.py  (example)
+# desc: Runtime configuration for Gabriel.
+#       Copy to config/gabrielrc.py for a
+#       standalone deployment and fill in
+#       the real values.
 #--------------------------------------------
 
 # Telegram bot token from BotFather (required).
-# Leave blank to read it from the CARDBOT_TOKEN env var instead.
+# Leave blank to read it from the GABRIEL_TOKEN env var instead.
 BOT_TOKEN = ""
 
 # Your Telegram user ID - owns/administers the bot.
@@ -27,4 +28,5 @@ AUTO_WATCH_DISABLED_CHAT_IDS = []
 DEBUG_MODE = False
 
 # Base dir for logs/ (defaults to the Gabriel repository root).
-# BASE_DIR = "~/cardbot"
+# Standard deployed installations can set this to "~/bots".
+# BASE_DIR = "~/bots"

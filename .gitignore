@@ -1,6 +1,6 @@
 # Private configuration
-config/cardbotrc.py
-cardbotrc.py
+config/gabrielrc.py
+gabrielrc.py
 .env
 .env.*
 !.env.example

@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Prepared Gabriel for its standalone public repository with a rebuilt README, project avatar, controlled Typezer∅ source-available license, security guidance, attribution notes, and a hardened `.gitignore`.
-- Configuration now prefers `GABRIEL_CONFIG` or the standalone `config/cardbotrc.py` location while retaining the historical sibling `../config/cardbotrc.py` path as a migration fallback.
+- Configuration now prefers `GABRIEL_CONFIG` or the standalone `config/gabrielrc.py` location while retaining the historical sibling `../config/gabrielrc.py` path as a migration fallback.
 - Public project attribution now uses the Typezer∅ identity.
 
 

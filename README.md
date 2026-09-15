@@ -13,7 +13,7 @@
   <img alt="License" src="https://img.shields.io/badge/license-Typezer%E2%88%85%20All%20Rights%20Reserved-8B0000">
 </p>
 
-**Gabriel** is a Telegram link-card bot that turns shared articles and social posts into clean, readable preview cards. It watches for links, extracts useful metadata, renders a custom image in memory, and replies with a polished preview while keeping group noise low.
+**Gabriel** is a Telegram link-card bot that turns shared articles and social posts into clean, readable preview cards. It watches for links, extracts useful metadata, renders custom Gabriel-branded cards, and replies with a polished preview while keeping group noise low.
 
 > **Source available, not open source.** Gabriel is publicly viewable for transparency and collaboration, but reuse, redistribution, repackaging, commercial use, and derivative distribution require written permission. See [LICENSE.md](LICENSE.md).
 
@@ -36,6 +36,9 @@ Gabriel currently supports:
 - hero-image validation, cover cropping, and text-only fallback
 - post-oriented layouts for X/Twitter and Telegram links
 - richer X quote-post rendering through the syndication endpoint, with normal metadata fallback
+- animated Gabriel cards for X/Twitter GIF-style media
+- Gabriel-branded video cards for X/Twitter video, including audio when present
+- static fallback when moving-media acquisition or rendering is unavailable
 - inline color emoji when a compatible system font is available
 - up to four full post images
 - tracking-parameter cleanup for displayed links
@@ -71,6 +74,7 @@ For deployments where automatic watching is not wanted, add the chat ID to `AUTO
 - Beautiful Soup 4
 - Pillow
 - `regex`
+- FFmpeg and ffprobe for animated/video cards
 - DejaVu fonts recommended
 - Noto Color Emoji recommended for color emoji rendering
 
@@ -82,20 +86,26 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-On Arch Linux, the recommended system fonts are:
+On Arch Linux, the recommended system packages include:
 
 ```bash
-sudo pacman -S ttf-dejavu noto-fonts-emoji
+sudo pacman -S ffmpeg ttf-dejavu noto-fonts-emoji
 ```
 
 ## Configuration
 
-Create the private configuration file from the checked-in example:
+Gabriel's canonical private runtime configuration is:
+
+```text
+~/bots/config/gabrielrc.py
+```
+
+For a standalone checkout, create a private configuration from the checked-in example:
 
 ```bash
 mkdir -p config
-cp config/cardbotrc.example.py config/cardbotrc.py
-chmod 600 config/cardbotrc.py
+cp config/gabrielrc.example.py config/gabrielrc.py
+chmod 600 config/gabrielrc.py
 ```
 
 At minimum, configure:
@@ -103,13 +113,13 @@ At minimum, configure:
 - `BOT_TOKEN` — token issued by BotFather
 - `ALLOWED_USER_ID` — Telegram numeric user ID of Gabriel's owner
 
-`CARDBOT_TOKEN` can provide the token through the environment instead of the config file. For an external config file, set `GABRIEL_CONFIG` to its path.
+`GABRIEL_TOKEN` can provide the token through the environment instead of the config file. For an external config file, set `GABRIEL_CONFIG` to its path.
 
 Configuration resolution order is:
 
 1. `GABRIEL_CONFIG`, when set
-2. `./config/cardbotrc.py` in the standalone Gabriel repository
-3. legacy `../config/cardbotrc.py` for older deployments
+2. `./config/gabrielrc.py` in a standalone Gabriel repository
+3. `../config/gabrielrc.py` as a deployment-compatible sibling config location
 
 Real credentials and runtime configuration are intentionally ignored by Git.
 
@@ -125,10 +135,17 @@ From the repository root:
 
 ```bash
 source .venv/bin/activate
-python cardbot.py
+python gabriel.py
 ```
 
-By default, logs are stored below the configured `BASE_DIR`; the cache directory lives at `./cache/` and is normally empty because rendered cards are sent directly from memory.
+On the standard bot host, point Gabriel at the canonical runtime config:
+
+```bash
+export GABRIEL_CONFIG="$HOME/bots/config/gabrielrc.py"
+python gabriel.py
+```
+
+By default, logs are stored below the configured `BASE_DIR`; Gabriel's log file is `gabriel.log`. The cache directory lives at `./cache/` and is normally empty because rendered static cards are sent directly from memory and moving-media work uses temporary files.
 
 ## Repository layout
 
@@ -137,10 +154,10 @@ Gabriel/
 ├── assets/
 │   └── gabriel-avatar.png
 ├── config/
-│   └── cardbotrc.example.py
+│   └── gabrielrc.example.py
 ├── docs/
 │   └── ATTRIBUTION.md
-├── cardbot.py
+├── gabriel.py
 ├── CHANGELOG.md
 ├── LICENSE.md
 ├── README.md
@@ -154,15 +171,17 @@ Gabriel prefers page-provided Open Graph/Twitter metadata and falls back to norm
 
 X/Twitter posts can use an unofficial syndication endpoint for richer author, quote-post, verification, and media information. That endpoint can change or disappear without notice; Gabriel retains a normal metadata fallback so the whole bot does not depend on it.
 
+For moving X media, Gabriel downloads the selected MP4 to temporary storage, probes it with ffprobe, composites it into the Gabriel post-card layout with FFmpeg, preserves audio for normal video, and sends silent GIF-style media as a Telegram animation. If that path fails, Gabriel falls back to the static poster card.
+
 ## Development and validation
 
 Before committing changes, at minimum run:
 
 ```bash
-python -m py_compile cardbot.py config/cardbotrc.example.py
+python -m py_compile gabriel.py config/gabrielrc.example.py
 ```
 
-For a full validation, install the requirements in a clean virtual environment and start Gabriel with a private test configuration. Do not commit tokens, owner IDs, logs, cache contents, or a populated `cardbotrc.py`.
+For a full validation, install the requirements in a clean virtual environment and start Gabriel with a private test configuration. Do not commit tokens, owner IDs, logs, cache contents, or a populated `gabrielrc.py`.
 
 ## Changelog
 

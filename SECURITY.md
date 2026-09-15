@@ -8,9 +8,9 @@ For a suspected vulnerability, provide the minimum information needed to reprodu
 
 ## Credential handling
 
-Gabriel's real `config/cardbotrc.py` is private runtime configuration and must not be committed. Bot tokens should be rotated immediately through BotFather if they are ever exposed.
+Gabriel's real `config/gabrielrc.py` is private runtime configuration and must not be committed. The standard deployed configuration lives outside the repository at `~/bots/config/gabrielrc.py`. Bot tokens should be rotated immediately through BotFather if they are ever exposed.
 
-The checked-in `config/cardbotrc.example.py` must contain placeholders only.
+The checked-in `config/gabrielrc.example.py` must contain placeholders only. `GABRIEL_CONFIG` may point Gabriel at an external private configuration, and `GABRIEL_TOKEN` may provide the token through the environment.
 
 ## Supported versions
 
