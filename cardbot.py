@@ -909,6 +909,84 @@ def _all_media(node: dict, limit: int = 4):
     return urls[:limit]
 
 
+def _moving_media(node: dict):
+    """Return normalized X video/animated-GIF metadata, if present."""
+    candidates = []
+
+    for media in (node.get("mediaDetails") or []):
+        media_type = (media.get("type") or "").lower()
+        if media_type not in {"video", "animated_gif"}:
+            continue
+
+        info = media.get("video_info") or {}
+        variants = []
+
+        for variant in (info.get("variants") or []):
+            if variant.get("content_type") != "video/mp4":
+                continue
+
+            url = variant.get("url")
+            if not url:
+                continue
+
+            variants.append({
+                "url": url,
+                "bitrate": int(variant.get("bitrate") or 0),
+            })
+
+        if not variants:
+            continue
+
+        # Prefer the highest-bitrate MP4. X animated GIFs normally expose
+        # a single bitrate-0 MP4, which naturally wins when it is alone.
+        best = max(variants, key=lambda item: item["bitrate"])
+
+        original = media.get("original_info") or {}
+        aspect = info.get("aspect_ratio") or []
+
+        candidates.append({
+            "kind": "animated_gif" if media_type == "animated_gif" else "video",
+            "url": best["url"],
+            "poster": media.get("media_url_https"),
+            "width": int(original.get("width") or 0),
+            "height": int(original.get("height") or 0),
+            "aspect_ratio": aspect[:2] if len(aspect) >= 2 else None,
+            "bitrate": best["bitrate"],
+        })
+
+    if candidates:
+        return candidates[0]
+
+    # Some syndication responses expose moving media only through the
+    # normalized top-level "video" object.
+    video = node.get("video") or {}
+    variants = []
+
+    for variant in (video.get("variants") or []):
+        if variant.get("type") != "video/mp4":
+            continue
+
+        url = variant.get("src")
+        if url:
+            variants.append(url)
+
+    if not variants:
+        return None
+
+    content_type = (video.get("contentType") or "").lower()
+    aspect = video.get("aspectRatio") or []
+
+    return {
+        "kind": "animated_gif" if content_type == "gif" else "video",
+        "url": variants[0],
+        "poster": video.get("poster"),
+        "width": 0,
+        "height": 0,
+        "aspect_ratio": aspect[:2] if len(aspect) >= 2 else None,
+        "bitrate": 0,
+    }
+
+
 async def fetch_x_syndication(tweet_id: str):
     if not tweet_id:
         return None
@@ -954,6 +1032,7 @@ def parse_syndication(data: dict):
         "main": _user_fields(data.get("user")),
         "text": _clean_tweet_text(data),
         "media": _all_media(data),
+        "moving_media": _moving_media(data),
         "quoted": None,
     }
     q = data.get("quoted_tweet")
@@ -962,6 +1041,7 @@ def parse_syndication(data: dict):
             **_user_fields(q.get("user")),
             "text": _clean_tweet_text(q),
             "media": _all_media(q),
+            "moving_media": _moving_media(q),
         }
     return out
 
