@@ -1221,28 +1221,23 @@ def render_animated_post_card(
 
     with tempfile.TemporaryDirectory(prefix="gabriel-render-") as tmp:
         shell_path = Path(tmp) / "shell.png"
+        mask_path = Path(tmp) / "media-mask.png"
         shell_path.write_bytes(shell_png)
 
-        # Overlay the moving source exactly where Pillow placed its poster.
-        # scale preserves the source aspect ratio; the dimensions come from
-        # the same Pillow layout that renders Gabriel's static cards.
-        radius = 16
-        mask_expr = (
-            f"if(lt(X,{radius})*lt(Y,{radius}),"
-            f"if(lte((X-{radius})*(X-{radius})+(Y-{radius})*(Y-{radius}),{radius * radius}),255,0),"
-            f"if(gt(X,W-{radius}-1)*lt(Y,{radius}),"
-            f"if(lte((X-(W-{radius}-1))*(X-(W-{radius}-1))+(Y-{radius})*(Y-{radius}),{radius * radius}),255,0),"
-            f"if(lt(X,{radius})*gt(Y,H-{radius}-1),"
-            f"if(lte((X-{radius})*(X-{radius})+(Y-(H-{radius}-1))*(Y-(H-{radius}-1)),{radius * radius}),255,0),"
-            f"if(gt(X,W-{radius}-1)*gt(Y,H-{radius}-1),"
-            f"if(lte((X-(W-{radius}-1))*(X-(W-{radius}-1))+(Y-(H-{radius}-1))*(Y-(H-{radius}-1)),{radius * radius}),255,0),"
-            f"255))))"
+        # Use Pillow for the same 16 px rounded geometry as static cards.
+        mask = Image.new("L", (width, height), 0)
+        ImageDraw.Draw(mask).rounded_rectangle(
+            [0, 0, width - 1, height - 1],
+            radius=16,
+            fill=255,
         )
+        mask.save(mask_path)
 
+        # The shell and mask are static inputs. The moving source remains the
+        # timeline master, so the finished card ends when the source ends.
         filter_graph = (
             f"[1:v]scale={width}:{height}:flags=lanczos,format=rgba[media];"
-            f"color=white:s={width}x{height},format=gray,"
-            f"geq=lum='{mask_expr}'[mask];"
+            f"[2:v]format=gray[mask];"
             f"[media][mask]alphamerge[rounded];"
             f"[0:v][rounded]overlay={x}:{y}:shortest=1[outv]"
         )
@@ -1253,6 +1248,8 @@ def render_animated_post_card(
             "-loop", "1",
             "-i", str(shell_path),
             "-i", str(source_media),
+            "-loop", "1",
+            "-i", str(mask_path),
             "-filter_complex", filter_graph,
             "-map", "[outv]",
             "-map", "1:a?",
@@ -1265,7 +1262,16 @@ def render_animated_post_card(
         ]
 
         source_probe = probe_media(source_media)
-        if source_probe and source_probe.get("has_audio"):
+        if not source_probe:
+            log.warning("animated card source could not be probed")
+            return None
+
+        duration = source_probe.get("duration") or 0
+        if duration <= 0:
+            log.warning("animated card source has no usable duration")
+            return None
+
+        if source_probe.get("has_audio"):
             command.extend([
                 "-c:a", "aac",
                 "-b:a", "160k",
@@ -1273,7 +1279,12 @@ def render_animated_post_card(
         else:
             command.append("-an")
 
-        command.append(str(output_path))
+        # The shell and mask are looped still images, so explicitly use the
+        # moving source duration as the output timeline boundary.
+        command.extend([
+            "-t", f"{duration:.6f}",
+            str(output_path),
+        ])
 
         try:
             subprocess.run(
@@ -1451,6 +1462,11 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     await context.bot.send_chat_action(msg.chat_id, ChatAction.UPLOAD_PHOTO)
+
+    animated = None
+    animated_kind = None
+    animated_args = None
+
     try:
         page_html, final = await fetch_html(url)
         meta = extract_metadata(page_html, final)
@@ -1461,38 +1477,87 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if is_social_post(meta["domain"], meta["title"]):
             syn = None
             if is_x_host(meta["domain"]):
-                syn = parse_syndication(await fetch_x_syndication(_extract_tweet_id(final)))
+                syn = parse_syndication(
+                    await fetch_x_syndication(_extract_tweet_id(final))
+                )
 
             if syn:                              # richer X path: real avatars, verified, quote
                 post_text = syn["text"]
                 main_av = await fetch_image(syn["main"]["avatar"])
-                media_imgs = [im for im in [await fetch_image(u) for u in syn["media"]] if im]
+                media_imgs = [
+                    im for im in
+                    [await fetch_image(u) for u in syn["media"]]
+                    if im
+                ]
+
                 if syn["quoted"]:
                     q_av = await fetch_image(syn["quoted"]["avatar"])
-                    q_imgs = [im for im in [await fetch_image(u) for u in syn["quoted"]["media"]] if im]
+                    q_imgs = [
+                        im for im in
+                        [await fetch_image(u) for u in syn["quoted"]["media"]]
+                        if im
+                    ]
                     png = await asyncio.to_thread(
-                        render_quote_card, syn["main"], syn["text"], syn["quoted"],
-                        meta["domain"], main_av, q_av, media_imgs, q_imgs,
+                        render_quote_card,
+                        syn["main"],
+                        syn["text"],
+                        syn["quoted"],
+                        meta["domain"],
+                        main_av,
+                        q_av,
+                        media_imgs,
+                        q_imgs,
                     )
                 else:
                     png = await asyncio.to_thread(
-                        render_post_card, syn["main"]["name"], syn["main"]["handle"],
-                        syn["text"], meta["domain"], main_av, media_imgs,
+                        render_post_card,
+                        syn["main"]["name"],
+                        syn["main"]["handle"],
+                        syn["text"],
+                        meta["domain"],
+                        main_av,
+                        media_imgs,
                         syn["main"]["verified"],
                     )
+
+                    # Animated X cards currently target the main, non-quote
+                    # post. Any failure leaves the static PNG above intact.
+                    moving = syn.get("moving_media")
+                    if moving and media_imgs:
+                        animated_kind = moving.get("kind")
+                        animated_args = {
+                            "moving": moving,
+                            "avatar": main_av,
+                            "poster": media_imgs[0],
+                            "author": syn["main"]["name"],
+                            "handle": syn["main"]["handle"],
+                            "text": syn["text"],
+                            "domain": meta["domain"],
+                            "verified": syn["main"]["verified"],
+                        }
             else:                                # OG fallback (X without syndication, or t.me)
                 author, handle, text = parse_post(meta, final)
                 post_text = text
                 png = await asyncio.to_thread(
-                    render_post_card, author, handle, text, meta["domain"],
-                    None if big else og, [og] if big else None,
+                    render_post_card,
+                    author,
+                    handle,
+                    text,
+                    meta["domain"],
+                    None if big else og,
+                    [og] if big else None,
                 )
         else:
             favicon = await fetch_favicon(meta.get("favicon"))
             png = await asyncio.to_thread(
-                render_card, meta["title"], meta["description"], meta["domain"],
-                og if big else None, favicon,
+                render_card,
+                meta["title"],
+                meta["description"],
+                meta["domain"],
+                og if big else None,
+                favicon,
             )
+
     except Exception as e:  # noqa: BLE001
         log.warning("card build failed for %s: %s", url, e)
         if chat.type == "private":  # stay quiet in groups; just notify in DMs
@@ -1501,8 +1566,74 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     title = meta["title"] or meta["domain"]
     link = "" if _is_telegram_host(meta["domain"]) else clean_url(final)
-    caption = build_post_caption(title, post_text, link) if post_text else build_caption(title, link)
-    await msg.reply_photo(photo=png, caption=caption, parse_mode=ParseMode.HTML)
+    caption = (
+        build_post_caption(title, post_text, link)
+        if post_text else build_caption(title, link)
+    )
+
+    # Try the moving-card path only after the normal static card has been
+    # built successfully. Static PNG remains the fallback for every failure.
+    if animated_args:
+        try:
+            with tempfile.TemporaryDirectory(prefix="gabriel-send-") as tmp:
+                tmp_dir = Path(tmp)
+                source_path = tmp_dir / "source.mp4"
+                output_path = tmp_dir / "gabriel.mp4"
+
+                moving = animated_args["moving"]
+                downloaded = await download_moving_media(
+                    moving["url"],
+                    source_path,
+                )
+
+                if downloaded:
+                    animated = await asyncio.to_thread(
+                        render_animated_post_card,
+                        animated_args["author"],
+                        animated_args["handle"],
+                        animated_args["text"],
+                        animated_args["domain"],
+                        source_path,
+                        animated_args["avatar"],
+                        animated_args["poster"],
+                        animated_args["verified"],
+                        output_path,
+                    )
+
+                if animated:
+                    await context.bot.send_chat_action(
+                        msg.chat_id,
+                        ChatAction.UPLOAD_VIDEO,
+                    )
+
+                    with animated.open("rb") as media_file:
+                        if animated_kind == "animated_gif":
+                            await msg.reply_animation(
+                                animation=media_file,
+                                caption=caption,
+                                parse_mode=ParseMode.HTML,
+                            )
+                        else:
+                            await msg.reply_video(
+                                video=media_file,
+                                caption=caption,
+                                parse_mode=ParseMode.HTML,
+                                supports_streaming=True,
+                            )
+                    return
+
+        except Exception as e:  # noqa: BLE001
+            log.warning(
+                "animated card failed for %s; using static fallback: %s",
+                url,
+                e,
+            )
+
+    await msg.reply_photo(
+        photo=png,
+        caption=caption,
+        parse_mode=ParseMode.HTML,
+    )
 
 # ── Main ─────────────────────────────────────────────────────
 def main():
