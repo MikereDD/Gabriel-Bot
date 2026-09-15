@@ -13,10 +13,13 @@
 import asyncio
 import html
 import io
+import json
 import logging
 import math
 import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -143,6 +146,7 @@ ACCENT_B = (78, 222, 200)    # teal
 MIN_HERO_PX = 400                      # short side; smaller -> text-only card
 MAX_IMAGE_BYTES = 12 * 1024 * 1024     # skip oversized hero downloads
 MAX_FAVICON_BYTES = 2 * 1024 * 1024
+MAX_MOVING_MEDIA_BYTES = 64 * 1024 * 1024
 MAX_TITLE_CHARS = 250                  # keep caption under Telegram's 1024 limit
 DEDUP_TTL = 30.0                       # seconds; suppress repeat link in a chat
 HTTP_TIMEOUT = 15.0
@@ -1044,6 +1048,119 @@ def parse_syndication(data: dict):
             "moving_media": _moving_media(q),
         }
     return out
+
+
+async def download_moving_media(url: str | None, destination: Path):
+    """Download moving media with a hard size cap."""
+    if not url:
+        return None
+
+    try:
+        async with httpx.AsyncClient(
+            headers={"User-Agent": USER_AGENT},
+            follow_redirects=True,
+            timeout=HTTP_TIMEOUT,
+        ) as client:
+            async with client.stream("GET", url) as response:
+                response.raise_for_status()
+
+                declared = response.headers.get("content-length")
+                if declared:
+                    try:
+                        if int(declared) > MAX_MOVING_MEDIA_BYTES:
+                            log.warning(
+                                "moving media too large (%s bytes), skipping",
+                                declared,
+                            )
+                            return None
+                    except ValueError:
+                        pass
+
+                total = 0
+                with destination.open("wb") as handle:
+                    async for chunk in response.aiter_bytes():
+                        total += len(chunk)
+                        if total > MAX_MOVING_MEDIA_BYTES:
+                            log.warning(
+                                "moving media exceeded %d bytes, skipping",
+                                MAX_MOVING_MEDIA_BYTES,
+                            )
+                            handle.close()
+                            destination.unlink(missing_ok=True)
+                            return None
+                        handle.write(chunk)
+
+        return destination
+
+    except Exception as e:  # noqa: BLE001
+        destination.unlink(missing_ok=True)
+        log.warning("moving media download failed: %s", e)
+        return None
+
+
+def probe_media(path: Path):
+    """Return normalized ffprobe metadata for a local media file."""
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        log.warning("ffprobe was not found on PATH")
+        return None
+
+    command = [
+        ffprobe,
+        "-v", "error",
+        "-show_entries",
+        "format=duration,size:stream=index,codec_type,codec_name,width,height",
+        "-of", "json",
+        str(path),
+    ]
+
+    try:
+        result = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=20,
+        )
+        payload = json.loads(result.stdout)
+    except Exception as e:  # noqa: BLE001
+        log.warning("ffprobe failed: %s", e)
+        return None
+
+    streams = payload.get("streams") or []
+    video = next(
+        (stream for stream in streams if stream.get("codec_type") == "video"),
+        None,
+    )
+    audio = next(
+        (stream for stream in streams if stream.get("codec_type") == "audio"),
+        None,
+    )
+
+    if not video:
+        return None
+
+    fmt = payload.get("format") or {}
+
+    try:
+        duration = float(fmt.get("duration") or 0)
+    except (TypeError, ValueError):
+        duration = 0.0
+
+    try:
+        size_bytes = int(fmt.get("size") or path.stat().st_size)
+    except (TypeError, ValueError, OSError):
+        size_bytes = 0
+
+    return {
+        "width": int(video.get("width") or 0),
+        "height": int(video.get("height") or 0),
+        "duration": duration,
+        "video_codec": video.get("codec_name") or "",
+        "audio_codec": (audio or {}).get("codec_name") or "",
+        "has_audio": audio is not None,
+        "size_bytes": size_bytes,
+    }
 
 
 async def fetch_image(url: str | None):
