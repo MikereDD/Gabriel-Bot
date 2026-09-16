@@ -558,15 +558,81 @@ FG_TWEET = (229, 231, 238)
 FG_FOOT = (120, 128, 146)
 
 
+def _text_width(draw, text, font):
+    """Return the rendered width of text using Pillow's actual font metrics."""
+    if not text:
+        return 0
+    box = draw.textbbox((0, 0), str(text), font=font)
+    return box[2] - box[0]
+
+
+def _format_metric(value):
+    """Compact an engagement count without changing its stored value."""
+    if value is None:
+        return None
+
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return None
+
+    if value >= 1_000_000:
+        compact = f"{value / 1_000_000:.1f}".rstrip("0").rstrip(".")
+        return f"{compact}M"
+    if value >= 1_000:
+        compact = f"{value / 1_000:.1f}".rstrip("0").rstrip(".")
+        return f"{compact}K"
+    return str(value)
+
+
+def _format_post_time(value):
+    """Format an ISO post timestamp for compact card display."""
+    if not value:
+        return None
+
+    try:
+        from datetime import datetime
+
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return dt.strftime("%b %d, %Y · %H:%M UTC")
+    except (TypeError, ValueError):
+        return None
+
+
+def _metadata_lines(metadata):
+    """Build optional timestamp and engagement strings for a post block."""
+    metadata = metadata or {}
+
+    timestamp = _format_post_time(metadata.get("created_at"))
+
+    labels = (
+        ("replies", "replies"),
+        ("reposts", "reposts"),
+        ("likes", "likes"),
+        ("bookmarks", "bookmarks"),
+        ("views", "views"),
+    )
+
+    metrics = []
+    for key, label in labels:
+        value = _format_metric(metadata.get(key))
+        if value is not None:
+            metrics.append(f"{value} {label}")
+
+    return timestamp, "   ·   ".join(metrics) if metrics else None
+
+
 def render_post_card(author, handle, text, domain,
                      avatar: Image.Image | None = None,
                      images=None, verified=None,
+                     metadata=None,
                      return_layout=False):
     """Post layout: author + @handle byline, post text, then the whole image(s)."""
     name_font = _load_font(True, 32)
     handle_font = _load_font(False, 25)
     tweet_font = _load_font(False, 38)
     foot_font = _load_font(True, 22)
+    meta_font = _load_font(False, 21)
     inner_w = CARD_W - 2 * PAD_X
     gap = 16
 
@@ -583,8 +649,28 @@ def render_post_card(author, handle, text, domain,
     head_top = 44
     tweet_top = head_top + av + 30
     text_bottom = tweet_top + len(tlines) * tweet_lh
-    foot_top = text_bottom + (20 + imgs_h if imgs else 0) + 30
-    card_h = foot_top + _line_h(foot_font) + 44
+    meta_time, meta_metrics = _metadata_lines(metadata)
+    has_meta = bool(meta_time or meta_metrics)
+
+    content_bottom = text_bottom + (20 + imgs_h if imgs else 0)
+
+    # Metadata and source share a compact information rail. Keep engagement
+    # on the first row when it fits; otherwise give it one compact row below.
+    meta_two_rows = False
+    if has_meta and meta_time and meta_metrics:
+        source_w = _text_width(measure, domain.upper(), foot_font)
+        time_w = _text_width(measure, meta_time, meta_font)
+        metrics_w = _text_width(measure, meta_metrics, meta_font)
+        available = inner_w - source_w - 72
+        meta_two_rows = (time_w + 28 + metrics_w) > available
+
+    rail_top = content_bottom + (26 if has_meta else 30)
+    rail_lh = _line_h(meta_font)
+    rail_h = rail_lh * (2 if meta_two_rows else 1)
+    if meta_two_rows:
+        rail_h += 6
+
+    card_h = rail_top + rail_h + 42
 
     card = _vgrad(CARD_W, card_h, BG_TOP, BG_BOT).convert("RGBA")
     card.alpha_composite(_hgrad_bar(CARD_W, 8, ACCENT_A, ACCENT_B, 0), (0, 0))
@@ -620,8 +706,62 @@ def render_post_card(author, handle, text, domain,
         _paste_rounded(card, im, ix, yy, 16)
         yy += im.height + gap
 
-    # footer source
-    _tracked(draw, (PAD_X, foot_top), domain.upper(), foot_font, FG_FOOT, 2)
+    # compact information rail
+    if has_meta:
+        separator_y = rail_top - 14
+        draw.line(
+            (PAD_X, separator_y, CARD_W - PAD_X, separator_y),
+            fill=(47, 51, 62),
+            width=1,
+        )
+
+        source = domain.upper()
+        source_w = _text_width(draw, source, foot_font)
+        source_x = CARD_W - PAD_X - source_w
+
+        if meta_two_rows:
+            if meta_time:
+                draw.text(
+                    (PAD_X, rail_top),
+                    meta_time,
+                    font=meta_font,
+                    fill=FG_META,
+                )
+            if meta_metrics:
+                draw.text(
+                    (PAD_X, rail_top + rail_lh + 6),
+                    meta_metrics,
+                    font=meta_font,
+                    fill=FG_META,
+                )
+            _tracked(
+                draw,
+                (source_x, rail_top + rail_lh + 6),
+                source,
+                foot_font,
+                FG_FOOT,
+                2,
+            )
+        else:
+            left_parts = [part for part in (meta_time, meta_metrics) if part]
+            left_text = "     ".join(left_parts)
+            if left_text:
+                draw.text(
+                    (PAD_X, rail_top),
+                    left_text,
+                    font=meta_font,
+                    fill=FG_META,
+                )
+            _tracked(
+                draw,
+                (source_x, rail_top),
+                source,
+                foot_font,
+                FG_FOOT,
+                2,
+            )
+    else:
+        _tracked(draw, (PAD_X, rail_top), domain.upper(), foot_font, FG_FOOT, 2)
 
     buf = io.BytesIO()
     card.convert("RGB").save(buf, format="PNG")
@@ -1042,6 +1182,40 @@ def _clean_tweet_text(node: dict) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _post_metadata(node: dict | None):
+    """Normalize optional post timestamp and engagement metadata."""
+    if not isinstance(node, dict):
+        return {}
+
+    metadata = {}
+
+    created_at = node.get("created_at")
+    if created_at:
+        metadata["created_at"] = created_at
+
+    field_map = {
+        "favorite_count": "likes",
+        "conversation_count": "replies",
+        "retweet_count": "reposts",
+        "bookmark_count": "bookmarks",
+        "view_count": "views",
+    }
+
+    for source, target in field_map.items():
+        value = node.get(source)
+        if value is None:
+            continue
+
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            continue
+
+        metadata[target] = value
+
+    return metadata
+
+
 def parse_syndication(data: dict):
     """Normalize a tweet-result payload into the fields the cards need."""
     if not data or not (data.get("text") or data.get("full_text")):
@@ -1051,6 +1225,7 @@ def parse_syndication(data: dict):
         "text": _clean_tweet_text(data),
         "media": _all_media(data),
         "moving_media": _moving_media(data),
+        "metadata": _post_metadata(data),
         "quoted": None,
     }
     q = data.get("quoted_tweet")
@@ -1060,6 +1235,7 @@ def parse_syndication(data: dict):
             "text": _clean_tweet_text(q),
             "media": _all_media(q),
             "moving_media": _moving_media(q),
+            "metadata": _post_metadata(q),
         }
     return out
 
@@ -1186,6 +1362,7 @@ def render_animated_post_card(
     avatar: Image.Image | None = None,
     poster: Image.Image | None = None,
     verified=None,
+    metadata=None,
     output_path: Path | None = None,
 ):
     """Render a Gabriel post card whose media region contains moving video."""
@@ -1206,6 +1383,7 @@ def render_animated_post_card(
         avatar=avatar,
         images=[poster],
         verified=verified,
+        metadata=metadata,
         return_layout=True,
     )
 
@@ -1534,6 +1712,7 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         main_av,
                         media_imgs,
                         syn["main"]["verified"],
+                        syn["metadata"],
                     )
 
                     # Animated X cards currently target the main, non-quote
@@ -1550,6 +1729,7 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
                             "text": syn["text"],
                             "domain": meta["domain"],
                             "verified": syn["main"]["verified"],
+                            "metadata": syn["metadata"],
                         }
             else:                                # OG fallback (X without syndication, or t.me)
                 author, handle, text = parse_post(meta, final)
@@ -1613,6 +1793,7 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         animated_args["avatar"],
                         animated_args["poster"],
                         animated_args["verified"],
+                        animated_args["metadata"],
                         output_path,
                     )
 
