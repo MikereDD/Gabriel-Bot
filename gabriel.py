@@ -558,14 +558,6 @@ FG_TWEET = (229, 231, 238)
 FG_FOOT = (120, 128, 146)
 
 
-def _text_width(draw, text, font):
-    """Return the rendered width of text using Pillow's actual font metrics."""
-    if not text:
-        return 0
-    box = draw.textbbox((0, 0), str(text), font=font)
-    return box[2] - box[0]
-
-
 def _format_metric(value):
     """Compact an engagement count without changing its stored value."""
     if value is None:
@@ -583,43 +575,6 @@ def _format_metric(value):
         compact = f"{value / 1_000:.1f}".rstrip("0").rstrip(".")
         return f"{compact}K"
     return str(value)
-
-
-def _format_post_time(value):
-    """Format an ISO post timestamp for compact card display."""
-    if not value:
-        return None
-
-    try:
-        from datetime import datetime
-
-        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
-        return dt.strftime("%b %d, %Y · %H:%M UTC")
-    except (TypeError, ValueError):
-        return None
-
-
-def _metadata_lines(metadata):
-    """Build optional timestamp and engagement strings for a post block."""
-    metadata = metadata or {}
-
-    timestamp = _format_post_time(metadata.get("created_at"))
-
-    labels = (
-        ("replies", "replies"),
-        ("reposts", "reposts"),
-        ("likes", "likes"),
-        ("bookmarks", "bookmarks"),
-        ("views", "views"),
-    )
-
-    metrics = []
-    for key, label in labels:
-        value = _format_metric(metadata.get(key))
-        if value is not None:
-            metrics.append(f"{value} {label}")
-
-    return timestamp, "   ·   ".join(metrics) if metrics else None
 
 
 def render_post_card(author, handle, text, domain,
@@ -649,28 +604,33 @@ def render_post_card(author, handle, text, domain,
     head_top = 44
     tweet_top = head_top + av + 30
     text_bottom = tweet_top + len(tlines) * tweet_lh
-    meta_time, meta_metrics = _metadata_lines(metadata)
-    has_meta = bool(meta_time or meta_metrics)
+    has_meta = bool(metadata)
 
     content_bottom = text_bottom + (20 + imgs_h if imgs else 0)
 
-    # Metadata and source share a compact information rail. Keep engagement
-    # on the first row when it fits; otherwise give it one compact row below.
-    meta_two_rows = False
-    if has_meta and meta_time and meta_metrics:
-        source_w = _text_width(measure, domain.upper(), foot_font)
-        time_w = _text_width(measure, meta_time, meta_font)
-        metrics_w = _text_width(measure, meta_metrics, meta_font)
-        available = inner_w - source_w - 72
-        meta_two_rows = (time_w + 28 + metrics_w) > available
+    # Measure the canonical metadata component before allocating the card.
+    # Drawing onto this temporary surface keeps sizing and final rendering
+    # driven by the exact same helper and geometry.
+    metadata_top = content_bottom + (24 if has_meta else 0)
+    metadata_h = 0
 
-    rail_top = content_bottom + (26 if has_meta else 30)
-    rail_lh = _line_h(meta_font)
-    rail_h = rail_lh * (2 if meta_two_rows else 1)
-    if meta_two_rows:
-        rail_h += 6
+    if has_meta:
+        metadata_h = _draw_post_metadata(
+            measure,
+            PAD_X,
+            metadata_top,
+            inner_w,
+            metadata,
+            meta_font,
+            28,
+        )
 
-    card_h = rail_top + rail_h + 42
+    footer_top = (
+        metadata_top + metadata_h + 28
+        if metadata_h
+        else content_bottom + 30
+    )
+    card_h = footer_top + _line_h(foot_font) + 38
 
     card = _vgrad(CARD_W, card_h, BG_TOP, BG_BOT).convert("RGBA")
     card.alpha_composite(_hgrad_bar(CARD_W, 8, ACCENT_A, ACCENT_B, 0), (0, 0))
@@ -706,62 +666,27 @@ def render_post_card(author, handle, text, domain,
         _paste_rounded(card, im, ix, yy, 16)
         yy += im.height + gap
 
-    # compact information rail
-    if has_meta:
-        separator_y = rail_top - 14
-        draw.line(
-            (PAD_X, separator_y, CARD_W - PAD_X, separator_y),
-            fill=(47, 51, 62),
-            width=1,
+    # Canonical X metadata component, shared with quote/multi-post cards.
+    if metadata_h:
+        _draw_post_metadata(
+            draw,
+            PAD_X,
+            metadata_top,
+            inner_w,
+            metadata,
+            meta_font,
+            28,
         )
 
-        source = domain.upper()
-        source_w = _text_width(draw, source, foot_font)
-        source_x = CARD_W - PAD_X - source_w
-
-        if meta_two_rows:
-            if meta_time:
-                draw.text(
-                    (PAD_X, rail_top),
-                    meta_time,
-                    font=meta_font,
-                    fill=FG_META,
-                )
-            if meta_metrics:
-                draw.text(
-                    (PAD_X, rail_top + rail_lh + 6),
-                    meta_metrics,
-                    font=meta_font,
-                    fill=FG_META,
-                )
-            _tracked(
-                draw,
-                (source_x, rail_top + rail_lh + 6),
-                source,
-                foot_font,
-                FG_FOOT,
-                2,
-            )
-        else:
-            left_parts = [part for part in (meta_time, meta_metrics) if part]
-            left_text = "     ".join(left_parts)
-            if left_text:
-                draw.text(
-                    (PAD_X, rail_top),
-                    left_text,
-                    font=meta_font,
-                    fill=FG_META,
-                )
-            _tracked(
-                draw,
-                (source_x, rail_top),
-                source,
-                foot_font,
-                FG_FOOT,
-                2,
-            )
-    else:
-        _tracked(draw, (PAD_X, rail_top), domain.upper(), foot_font, FG_FOOT, 2)
+    # One overall source footer belongs to the complete card.
+    _tracked(
+        draw,
+        (PAD_X, footer_top),
+        domain.upper(),
+        foot_font,
+        FG_FOOT,
+        2,
+    )
 
     buf = io.BytesIO()
     card.convert("RGB").save(buf, format="PNG")
@@ -804,14 +729,277 @@ def _paste_rounded(card, img, x, y, radius=16):
     card.paste(img, (int(x), int(y)), mask)
 
 
+def _format_post_date_time(value):
+    """Return separate compact time/date strings for an X post timestamp."""
+    if not value:
+        return None, None
+    try:
+        from datetime import datetime
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        time_text = dt.strftime("%I:%M %p").lstrip("0")
+        date_text = dt.strftime("%b %d, %Y").replace(" 0", " ")
+        return time_text, date_text
+    except (TypeError, ValueError):
+        return None, None
+
+
+def _draw_comment_icon(draw, x, y, size, fill):
+    """Draw a balanced X-style reply bubble."""
+    w = max(2, round(size * 0.07))
+
+    # Circular speech bubble with the tail integrated into the lower-left.
+    draw.arc(
+        (
+            x + size * 0.10,
+            y + size * 0.08,
+            x + size * 0.88,
+            y + size * 0.80,
+        ),
+        start=38,
+        end=330,
+        fill=fill,
+        width=w,
+    )
+
+    draw.line(
+        (
+            x + size * 0.34, y + size * 0.73,
+            x + size * 0.28, y + size * 0.91,
+            x + size * 0.48, y + size * 0.76,
+        ),
+        fill=fill,
+        width=w,
+        joint="curve",
+    )
+
+
+def _draw_retweet_icon(draw, x, y, size, fill):
+    """Draw balanced opposing X-style repost arrows."""
+    w = max(2, round(size * 0.07))
+
+    left = x + size * 0.12
+    right = x + size * 0.88
+    upper = y + size * 0.31
+    lower = y + size * 0.69
+    arrow = size * 0.15
+
+    # Upper arrow travels left -> right.
+    draw.line(
+        (
+            left + arrow, upper,
+            right - arrow, upper,
+        ),
+        fill=fill,
+        width=w,
+    )
+    draw.line(
+        (
+            right - arrow * 1.70, upper - arrow * 0.75,
+            right - arrow * 0.70, upper,
+            right - arrow * 1.70, upper + arrow * 0.75,
+        ),
+        fill=fill,
+        width=w,
+        joint="curve",
+    )
+
+    # Lower arrow travels right -> left.
+    draw.line(
+        (
+            right - arrow, lower,
+            left + arrow, lower,
+        ),
+        fill=fill,
+        width=w,
+    )
+    draw.line(
+        (
+            left + arrow * 1.70, lower - arrow * 0.75,
+            left + arrow * 0.70, lower,
+            left + arrow * 1.70, lower + arrow * 0.75,
+        ),
+        fill=fill,
+        width=w,
+        joint="curve",
+    )
+
+
+def _draw_heart_icon(draw, x, y, size, fill):
+    """Draw a balanced X-style like heart."""
+    w = max(2, round(size * 0.07))
+
+    pts = [
+        (0.50, 0.88),
+        (0.42, 0.81),
+        (0.24, 0.65),
+        (0.15, 0.54),
+        (0.10, 0.42),
+        (0.10, 0.31),
+        (0.14, 0.21),
+        (0.22, 0.14),
+        (0.32, 0.12),
+        (0.41, 0.16),
+        (0.50, 0.26),
+        (0.59, 0.16),
+        (0.68, 0.12),
+        (0.78, 0.14),
+        (0.86, 0.21),
+        (0.90, 0.31),
+        (0.90, 0.42),
+        (0.85, 0.54),
+        (0.76, 0.65),
+        (0.58, 0.81),
+        (0.50, 0.88),
+    ]
+
+    draw.line(
+        [(x + px * size, y + py * size) for px, py in pts],
+        fill=fill,
+        width=w,
+        joint="curve",
+    )
+
+
+def _draw_bookmark_icon(draw, x, y, size, fill):
+    """Draw a balanced X-style bookmark."""
+    w = max(2, round(size * 0.07))
+
+    left = x + size * 0.28
+    right = x + size * 0.72
+    top = y + size * 0.10
+    bottom = y + size * 0.88
+    notch = y + size * 0.69
+    mid = x + size * 0.50
+
+    draw.line(
+        (
+            left, bottom,
+            left, top,
+            right, top,
+            right, bottom,
+            mid, notch,
+            left, bottom,
+        ),
+        fill=fill,
+        width=w,
+        joint="curve",
+    )
+
+
+def _draw_post_metadata(draw, x, y, width, metadata, font, icon_size=28):
+    """Draw the canonical X-style metadata/action component.
+
+    Each engagement action owns one permanent quarter-width slot:
+
+        Comment | Repost | Like | Bookmark
+
+    Missing metrics leave their assigned slots empty. Existing actions never
+    move into another action's position, and missing values are never shown
+    as zero.
+    """
+    metadata = metadata or {}
+
+    time_text, date_text = _format_post_date_time(metadata.get("created_at"))
+    views = _format_metric(metadata.get("views"))
+
+    top_parts = [part for part in (time_text, date_text) if part]
+    if views is not None:
+        top_parts.append(f"{views} Views")
+
+    top_text = "  ·  ".join(top_parts)
+
+    slots = (
+        ("replies", _draw_comment_icon),
+        ("reposts", _draw_retweet_icon),
+        ("likes", _draw_heart_icon),
+        ("bookmarks", _draw_bookmark_icon),
+    )
+
+    values = []
+    any_metric = False
+
+    for key, icon_fn in slots:
+        value = _format_metric(metadata.get(key))
+        values.append((icon_fn, value))
+        if value is not None:
+            any_metric = True
+
+    if not top_text and not any_metric:
+        return 0
+
+    line_h = _line_h(font)
+
+    if top_text:
+        draw.text(
+            (x, y),
+            top_text,
+            font=font,
+            fill=FG_META,
+        )
+
+    top_h = line_h if top_text else 0
+    divider_y = y + top_h + 13
+
+    draw.line(
+        (x, divider_y, x + width, divider_y),
+        fill=(47, 51, 62),
+        width=1,
+    )
+
+    if not any_metric:
+        return top_h + 14
+
+    row_y = divider_y + 15
+    cell_w = width / 4.0
+
+    icon_color = (125, 164, 201)
+    value_color = (180, 207, 232)
+    text_gap = max(8, round(icon_size * 0.38))
+
+    for index, (icon_fn, value) in enumerate(values):
+        if value is None:
+            continue
+
+        # Measure the complete icon + count unit so that it is optically
+        # centered inside its permanent action slot.
+        value_box = draw.textbbox((0, 0), value, font=font)
+        value_w = value_box[2] - value_box[0]
+
+        group_w = icon_size + text_gap + value_w
+        cell_left = x + index * cell_w
+        group_x = cell_left + (cell_w - group_w) / 2.0
+
+        icon_y = row_y + max(0, (line_h - icon_size) / 2.0)
+
+        icon_fn(
+            draw,
+            group_x,
+            icon_y,
+            icon_size,
+            icon_color,
+        )
+
+        draw.text(
+            (group_x + icon_size + text_gap, row_y),
+            value,
+            font=font,
+            fill=value_color,
+        )
+
+    return top_h + 14 + 15 + max(line_h, icon_size)
+
+
 def render_quote_card(main, text, quoted, domain,
                       main_avatar=None, quoted_avatar=None,
-                      media=None, quoted_media=None) -> bytes:
+                      media=None, quoted_media=None,
+                      main_metadata=None, quoted_metadata=None) -> bytes:
     """Quote layout: main user + comment + their full image(s), then the quoted
     user + text + their full image(s), each image under its own author."""
     nf = _load_font(True, 30); hf = _load_font(False, 24); mf = _load_font(False, 36)
     qnf = _load_font(True, 26); qhf = _load_font(False, 22); qtf = _load_font(False, 28)
     ff = _load_font(True, 22)
+    meta_f = _load_font(False, 19)
+    qmeta_f = _load_font(False, 17)
     inner = CARD_W - 2 * PAD_X
     gap = 14
     main_eh = int(_line_h(mf) * 0.82); q_eh = int(_line_h(qtf) * 0.82)
@@ -822,6 +1010,27 @@ def render_quote_card(main, text, quoted, domain,
     qinner = inner - 2 * qpad
     qlines = _wrap(measure, quoted["text"], qtf, qinner, 24, q_eh) if quoted else []
     mlh = int(_line_h(mf) * 1.28); qtlh = int(_line_h(qtf) * 1.28)
+
+    # Measure the same metadata component that will actually be drawn.
+    meta_measure = ImageDraw.Draw(Image.new("RGB", (CARD_W, 240)))
+    main_meta_h = _draw_post_metadata(
+        meta_measure,
+        0,
+        0,
+        inner,
+        main_metadata,
+        meta_f,
+        icon_size=26,
+    )
+    quote_meta_h = _draw_post_metadata(
+        meta_measure,
+        0,
+        0,
+        qinner,
+        quoted_metadata,
+        qmeta_f,
+        icon_size=22,
+    )
 
     av, qav = 72, 44
     # whole images, scaled to fit (not cropped), stacked
@@ -834,9 +1043,25 @@ def render_quote_card(main, text, quoted, domain,
     main_top = head_top + av + 26
     main_h = len(mlines) * mlh
     main_img_block = (20 + mimgs_h) if mimgs else 0
-    qbox_top = main_top + main_h + main_img_block + 26
+
+    main_meta_block = (18 + main_meta_h) if main_meta_h else 0
+
+    qbox_top = main_top + main_h + main_img_block + main_meta_block + 26
+
     qimg_block = (16 + qimgs_h) if qimgs else 0
-    qbox_h = qpad + qav + 16 + len(qlines) * qtlh + qimg_block + qpad
+
+    quote_meta_block = (16 + quote_meta_h) if quote_meta_h else 0
+
+    qbox_h = (
+        qpad
+        + qav
+        + 16
+        + len(qlines) * qtlh
+        + qimg_block
+        + quote_meta_block
+        + qpad
+    )
+
     foot_top = qbox_top + qbox_h + 26
     card_h = foot_top + _line_h(ff) + 44
 
@@ -867,6 +1092,19 @@ def render_quote_card(main, text, quoted, domain,
         _paste_rounded(card, im, PAD_X + (inner - im.width) // 2, yy, 16)
         yy += im.height + gap
 
+    # main post metadata
+    if main_meta_h:
+        meta_top = main_top + main_h + main_img_block + 12
+        _draw_post_metadata(
+            draw,
+            PAD_X,
+            meta_top,
+            inner,
+            main_metadata,
+            meta_f,
+            icon_size=26,
+        )
+
     # nested quoted tweet
     if quoted:
         draw.rounded_rectangle([PAD_X, qbox_top, PAD_X + inner, qbox_top + qbox_h],
@@ -886,11 +1124,32 @@ def render_quote_card(main, text, quoted, domain,
         for ln in qlines:
             _draw_rich(card, draw, qx, qty, ln, qtf, FG_TEXT, q_eh)
             qty += qtlh
+
         # quoted user's image(s) (whole, stacked under their text)
         qyy = qty + 4
         for im in qimgs:
             _paste_rounded(card, im, qx + (qinner - im.width) // 2, qyy, 14)
             qyy += im.height + gap
+
+        # quoted post metadata
+        if quote_meta_h:
+            qmeta_top = (
+                qy
+                + qav
+                + 16
+                + len(qlines) * qtlh
+                + qimg_block
+                + 8
+            )
+            _draw_post_metadata(
+                draw,
+                qx,
+                qmeta_top,
+                qinner,
+                quoted_metadata,
+                qmeta_f,
+                icon_size=22,
+            )
 
     # footer
     _tracked(draw, (PAD_X, foot_top), domain.upper(), ff, FG_FOOT, 2)
@@ -1182,6 +1441,102 @@ def _clean_tweet_text(node: dict) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+async def fetch_x_metadata(tweet_id: str):
+    """Fetch optional engagement metadata from FxTwitter.
+
+    This is enrichment only. Failure must never prevent an X card from being
+    generated from the primary syndication payload.
+    """
+    if not tweet_id:
+        return None
+
+    url = f"https://api.fxtwitter.com/2/status/{tweet_id}"
+
+    try:
+        async with httpx.AsyncClient(
+            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+            follow_redirects=True,
+            timeout=HTTP_TIMEOUT,
+        ) as client:
+            r = await client.get(url)
+
+            if r.status_code != 200:
+                log.warning("x metadata enrichment %s -> %s",
+                            tweet_id, r.status_code)
+                return None
+
+            payload = r.json()
+            status = payload.get("status")
+
+            if not isinstance(status, dict):
+                log.warning("x metadata enrichment %s returned no status",
+                            tweet_id)
+                return None
+
+            return status
+
+    except Exception as e:  # noqa: BLE001
+        log.warning("x metadata enrichment failed: %s", e)
+        return None
+
+
+def _enrichment_metadata(node: dict | None):
+    """Normalize only engagement fields used by Gabriel's X metadata UI."""
+    if not isinstance(node, dict):
+        return {}
+
+    metadata = {}
+
+    for field in ("likes", "replies", "reposts", "views", "bookmarks"):
+        value = node.get(field)
+
+        if value is None or isinstance(value, bool):
+            continue
+
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            continue
+
+        if value < 0:
+            continue
+
+        metadata[field] = value
+
+    return metadata
+
+
+def _merge_x_metadata(target: dict | None, source: dict | None):
+    """Merge verified FxTwitter engagement metadata into one post object."""
+    if not isinstance(target, dict) or not isinstance(source, dict):
+        return False
+
+    target_id = str(target.get("id") or "")
+    source_id = str(source.get("id") or "")
+
+    if not target_id or not source_id or target_id != source_id:
+        return False
+
+    target.setdefault("metadata", {}).update(_enrichment_metadata(source))
+    return True
+
+
+def enrich_x_metadata(parsed: dict | None, source: dict | None):
+    """Enrich normalized syndication data while preserving post hierarchy."""
+    if not isinstance(parsed, dict) or not isinstance(source, dict):
+        return parsed
+
+    _merge_x_metadata(parsed, source)
+
+    quoted = parsed.get("quoted")
+    source_quote = source.get("quote")
+
+    if isinstance(quoted, dict) and isinstance(source_quote, dict):
+        _merge_x_metadata(quoted, source_quote)
+
+    return parsed
+
+
 def _post_metadata(node: dict | None):
     """Normalize optional post timestamp and engagement metadata."""
     if not isinstance(node, dict):
@@ -1195,7 +1550,6 @@ def _post_metadata(node: dict | None):
 
     field_map = {
         "favorite_count": "likes",
-        "conversation_count": "replies",
         "retweet_count": "reposts",
         "bookmark_count": "bookmarks",
         "view_count": "views",
@@ -1213,6 +1567,19 @@ def _post_metadata(node: dict | None):
 
         metadata[target] = value
 
+    # Full/main syndication objects expose conversation_count, while quoted
+    # tweet objects may expose the more explicit reply_count. Prefer
+    # reply_count when available and fall back to conversation_count.
+    reply_value = node.get("reply_count")
+    if reply_value is None:
+        reply_value = node.get("conversation_count")
+
+    if reply_value is not None:
+        try:
+            metadata["replies"] = int(reply_value)
+        except (TypeError, ValueError):
+            pass
+
     return metadata
 
 
@@ -1221,6 +1588,7 @@ def parse_syndication(data: dict):
     if not data or not (data.get("text") or data.get("full_text")):
         return None
     out = {
+        "id": str(data.get("id_str") or data.get("id") or ""),
         "main": _user_fields(data.get("user")),
         "text": _clean_tweet_text(data),
         "media": _all_media(data),
@@ -1231,6 +1599,7 @@ def parse_syndication(data: dict):
     q = data.get("quoted_tweet")
     if q:
         out["quoted"] = {
+            "id": str(q.get("id_str") or q.get("id") or ""),
             **_user_fields(q.get("user")),
             "text": _clean_tweet_text(q),
             "media": _all_media(q),
@@ -1671,9 +2040,17 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if is_social_post(meta["domain"], meta["title"]):
             syn = None
             if is_x_host(meta["domain"]):
+                tweet_id = _extract_tweet_id(final)
                 syn = parse_syndication(
-                    await fetch_x_syndication(_extract_tweet_id(final))
+                    await fetch_x_syndication(tweet_id)
                 )
+
+                # FxTwitter is optional metadata enrichment only. Syndication
+                # remains the canonical X post/media source, so enrichment
+                # failure must never prevent Gabriel from rendering the card.
+                if syn:
+                    enrichment = await fetch_x_metadata(tweet_id)
+                    enrich_x_metadata(syn, enrichment)
 
             if syn:                              # richer X path: real avatars, verified, quote
                 post_text = syn["text"]
@@ -1701,6 +2078,8 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         q_av,
                         media_imgs,
                         q_imgs,
+                        syn["metadata"],
+                        syn["quoted"]["metadata"],
                     )
                 else:
                     png = await asyncio.to_thread(
