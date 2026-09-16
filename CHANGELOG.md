@@ -5,6 +5,23 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.0] - 2026-09-15
+
+### Added
+- Added full X/Twitter post metadata to Gabriel cards, including timestamp, views, replies, reposts, likes, and bookmarks when available.
+- Added X-style engagement icons with stable four-column action placement so missing metrics never shift neighboring actions.
+- Added optional FxTwitter metadata enrichment for engagement fields missing from the primary syndication payload.
+- Added independent metadata rendering for main and quoted posts while preserving nested multi-post card hierarchy.
+
+### Changed
+- Unified single-post and quote/multi-post cards on the same canonical metadata component.
+- X post IDs are now preserved through syndication parsing so enrichment can be verified against the correct main and quoted posts.
+- Reply counts now prefer `reply_count` for quoted posts and fall back to `conversation_count`.
+- Animated/video cards now inherit the full metadata layout from static post cards.
+
+### Fixed
+- Preserved even output dimensions for H.264 animated/video cards when the expanded metadata layout produces an odd-height static shell.
+
 ## [0.10.0] - 2026-09-15
 
 ### Added
@@ -198,7 +215,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Card rendering runs in a worker thread to avoid blocking the event loop;
   `HTTPXRequest` timeouts configured for Telegram I/O.
 
-[Unreleased]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.9.0...v0.10.0
 [0.9.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.8.3...cardbot-v0.9.0
 [0.8.3]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.8.2...cardbot-v0.8.3

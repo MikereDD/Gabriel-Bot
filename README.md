@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.10.0-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.11.0-blue">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Telegram-26A5E4">
   <img alt="Rendering" src="https://img.shields.io/badge/rendering-Pillow-5A45FF">
