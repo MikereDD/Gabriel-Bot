@@ -1239,7 +1239,8 @@ def render_animated_post_card(
             f"[1:v]scale={width}:{height}:flags=lanczos,format=rgba[media];"
             f"[2:v]format=gray[mask];"
             f"[media][mask]alphamerge[rounded];"
-            f"[0:v][rounded]overlay={x}:{y}:shortest=1[outv]"
+            f"[0:v][rounded]overlay={x}:{y}:shortest=1[composite];"
+            f"[composite]pad=ceil(iw/2)*2:ceil(ih/2)*2[outv]"
         )
 
         command = [
@@ -1294,6 +1295,21 @@ def render_animated_post_card(
                 check=True,
                 timeout=120,
             )
+        except subprocess.CalledProcessError as e:
+            output_path.unlink(missing_ok=True)
+            stderr = (e.stderr or "").strip()
+            if stderr:
+                log.warning(
+                    "animated card render failed (ffmpeg exit %s): %s",
+                    e.returncode,
+                    stderr,
+                )
+            else:
+                log.warning(
+                    "animated card render failed (ffmpeg exit %s)",
+                    e.returncode,
+                )
+            return None
         except Exception as e:  # noqa: BLE001
             output_path.unlink(missing_ok=True)
             log.warning("animated card render failed: %s", e)
