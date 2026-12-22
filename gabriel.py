@@ -1356,7 +1356,11 @@ def _moving_media(node: dict):
 
         # Prefer the highest-bitrate MP4. X animated GIFs normally expose
         # a single bitrate-0 MP4, which naturally wins when it is alone.
-        best = max(variants, key=lambda item: item["bitrate"])
+        variants.sort(
+            key=lambda item: item["bitrate"],
+            reverse=True,
+        )
+        best = variants[0]
 
         original = media.get("original_info") or {}
         aspect = info.get("aspect_ratio") or []
@@ -1369,6 +1373,7 @@ def _moving_media(node: dict):
             "height": int(original.get("height") or 0),
             "aspect_ratio": aspect[:2] if len(aspect) >= 2 else None,
             "bitrate": best["bitrate"],
+            "variants": variants,
         })
 
     if candidates:
@@ -1396,6 +1401,10 @@ def _moving_media(node: dict):
     return {
         "kind": "animated_gif" if content_type == "gif" else "video",
         "url": variants[0],
+        "variants": [
+            {"url": url, "bitrate": 0}
+            for url in dict.fromkeys(variants)
+        ],
         "poster": video.get("poster"),
         "width": 0,
         "height": 0,
@@ -2133,6 +2142,150 @@ def probe_media(path: Path):
     }
 
 
+
+def moving_media_urls(moving):
+    """Return unique MP4 candidates in preferred download order."""
+    if not isinstance(moving, dict):
+        return []
+
+    urls = []
+
+    def add(url):
+        if (
+            isinstance(url, str)
+            and url.startswith(("https://", "http://"))
+            and url not in urls
+        ):
+            urls.append(url)
+
+    add(moving.get("url"))
+
+    variants = moving.get("variants") or []
+
+    if isinstance(variants, list):
+        variants = [
+            variant for variant in variants
+            if isinstance(variant, dict)
+        ]
+
+        variants.sort(
+            key=lambda variant: (
+                _fx_nonnegative_int(variant.get("bitrate")) or 0
+            ),
+            reverse=True,
+        )
+
+        for variant in variants:
+            add(variant.get("url"))
+
+    return urls
+
+
+def usable_moving_media(info):
+    """Reject empty, corrupt or non-moving downloads."""
+    if not isinstance(info, dict):
+        return False
+
+    try:
+        duration = float(info.get("duration") or 0)
+
+        return (
+            math.isfinite(duration)
+            and duration > 0
+            and int(info.get("width") or 0) > 0
+            and int(info.get("height") or 0) > 0
+            and 0 < int(info.get("size_bytes") or 0)
+                <= MAX_MOVING_MEDIA_BYTES
+            and bool(info.get("video_codec"))
+        )
+
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+async def download_moving_media_with_fallback(moving, destination):
+    """Try available MP4 qualities until a valid source is obtained."""
+    urls = moving_media_urls(moving)
+
+    for index, url in enumerate(urls, start=1):
+        destination.unlink(missing_ok=True)
+
+        log.info(
+            "moving media download attempt %d/%d",
+            index, len(urls),
+        )
+
+        downloaded = await download_moving_media(url, destination)
+
+        if not downloaded:
+            log.warning(
+                "moving media variant %d/%d unavailable",
+                index, len(urls),
+            )
+            continue
+
+        info = await asyncio.to_thread(probe_media, destination)
+
+        if usable_moving_media(info):
+            log.info(
+                "moving media variant %d/%d accepted: %sx%s",
+                index, len(urls),
+                info["width"], info["height"],
+            )
+            return destination
+
+        log.warning(
+            "moving media variant %d/%d failed validation",
+            index, len(urls),
+        )
+
+        destination.unlink(missing_ok=True)
+
+    destination.unlink(missing_ok=True)
+    log.warning("all moving media variants exhausted")
+    return None
+
+
+def extract_video_poster(source_media):
+    """Recover a layout poster from the first decodable video frame."""
+    ffmpeg = shutil.which("ffmpeg")
+
+    if not ffmpeg:
+        log.warning("poster recovery requires ffmpeg")
+        return None
+
+    with tempfile.TemporaryDirectory(prefix="gabriel-poster-") as tmp:
+        poster_path = Path(tmp) / "poster.png"
+
+        command = [
+            ffmpeg,
+            "-nostdin",
+            "-v", "error",
+            "-y",
+            "-i", str(source_media),
+            "-map", "0:v:0",
+            "-frames:v", "1",
+            "-an",
+            str(poster_path),
+        ]
+
+        try:
+            subprocess.run(
+                command,
+                capture_output=True,
+                check=True,
+                timeout=30,
+            )
+
+            with Image.open(poster_path) as image:
+                image.load()
+                return image.convert("RGB")
+
+        except Exception as exc:
+            log.warning("video poster recovery failed: %s", exc)
+            return None
+
+
 def render_animated_post_card(
     author,
     handle,
@@ -2499,12 +2652,12 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     # Animated X cards currently target the main, non-quote
                     # post. Any failure leaves the static PNG above intact.
                     moving = syn.get("moving_media")
-                    if moving and media_imgs:
+                    if moving:
                         animated_kind = moving.get("kind")
                         animated_args = {
                             "moving": moving,
                             "avatar": main_av,
-                            "poster": media_imgs[0],
+                            "poster_url": moving.get("poster"),
                             "author": syn["main"]["name"],
                             "handle": syn["main"]["handle"],
                             "text": syn["text"],
@@ -2558,12 +2711,36 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 output_path = tmp_dir / "gabriel.mp4"
 
                 moving = animated_args["moving"]
-                downloaded = await download_moving_media(
-                    moving["url"],
+                downloaded = await download_moving_media_with_fallback(
+                    moving,
                     source_path,
                 )
 
+                poster = None
+
                 if downloaded:
+                    poster = await fetch_image(
+                        animated_args["poster_url"]
+                    )
+
+                    if poster is None:
+                        log.info(
+                            "moving media poster unavailable; "
+                            "recovering from video"
+                        )
+
+                        poster = await asyncio.to_thread(
+                            extract_video_poster,
+                            source_path,
+                        )
+
+                    if poster is None:
+                        log.warning(
+                            "moving media poster recovery exhausted; "
+                            "using static fallback"
+                        )
+
+                if downloaded and poster is not None:
                     animated = await asyncio.to_thread(
                         render_animated_post_card,
                         animated_args["author"],
@@ -2572,7 +2749,7 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         animated_args["domain"],
                         source_path,
                         animated_args["avatar"],
-                        animated_args["poster"],
+                        poster,
                         animated_args["verified"],
                         animated_args["metadata"],
                         output_path,
