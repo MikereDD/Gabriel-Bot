@@ -5,6 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.2] - 2026-12-21
+
+### Added
+- Clickable original-author profile links in X/Twitter Telegram captions.
+- Clickable post text linking directly to the original X post.
+- Clickable 🔗 source links for media-only posts.
+- Added 30 regression tests for linked captions and handler integration.
+
+### Changed
+- Replaced redundant X headings and standalone source URLs with compact linked captions.
+- Unified linked captions across static, video, GIF, and nested quote cards.
+- Preserved existing card rendering and non-X caption behavior.
+- Added Unicode-aware caption length enforcement and HTML escaping.
+
+### Fixed
+- Prevented unrelated redirect metadata from being used for original-post caption attribution.
+- Preserved original post hyperlinks through moving-media delivery failures and static fallback.
+
+### Validation
+- 127/127 automated regression tests passed.
+- 8/8 live Telegram acceptance checks passed, owner-confirmed.
+- Verified original-post navigation, profile links, media-only links, playback, and forwarded hyperlink retention.
+
 ## [0.11.1] - 2026-12-21
 
 ### Added
@@ -240,7 +263,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Card rendering runs in a worker thread to avoid blocking the event loop;
   `HTTPXRequest` timeouts configured for Telegram I/O.
 
-[Unreleased]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.11.1...HEAD
+[Unreleased]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.11.2...HEAD
+[0.11.2]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.9.0...v0.10.0

@@ -1,7 +1,7 @@
 #--------------------------------------------
 # file: gabriel.py
 # author: Typezer∅
-# version: 0.11.1
+# version: 0.11.2
 # created: 2026-06-18
 # updated: 2026-06-18
 # desc: "Gabriel" - Telegram link-card bot.
@@ -35,7 +35,7 @@ from urllib.parse import (
 
 # ── Branding ─────────────────────────────────────────────────
 BOT_NAME = "Gabriel"
-BOT_VERSION = "0.11.1"
+BOT_VERSION = "0.11.2"
 
 import httpx
 from bs4 import BeautifulSoup
