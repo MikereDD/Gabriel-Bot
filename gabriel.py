@@ -126,6 +126,40 @@ logging.basicConfig(
         logging.StreamHandler(sys.stdout),
     ],
 )
+class CredentialRedactingFormatter(logging.Formatter):
+    """Prevent Telegram bot credentials from appearing in logs."""
+
+    def format(self, record):
+        import re
+
+        message = super().format(record)
+
+        token = globals().get("BOT_TOKEN")
+
+        if isinstance(token, str) and token:
+            message = message.replace(token, "[REDACTED]")
+
+        return re.sub(
+            r"(?i)(bot)[0-9]+:[A-Za-z0-9_-]+",
+            r"\1[REDACTED]",
+            message,
+        )
+
+
+for handler in logging.getLogger().handlers:
+    previous = handler.formatter
+
+    handler.setFormatter(
+        CredentialRedactingFormatter(
+            fmt=previous._fmt if previous else None,
+            datefmt=previous.datefmt if previous else None,
+        )
+    )
+
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+
 log = logging.getLogger("gabriel")
 log.setLevel(logging.INFO if DEBUG_MODE else logging.WARNING)
 
