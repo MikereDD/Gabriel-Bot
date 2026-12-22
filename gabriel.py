@@ -1291,125 +1291,211 @@ def _x_token(tweet_id: str) -> str:
     return re.sub(r"(0+|\.)", "", _js_base36((int(tweet_id) / 1e15) * math.pi))
 
 
+def _safe_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _safe_list(value):
+    return value if isinstance(value, list) else []
+
+
+def _safe_text(value):
+    return value if isinstance(value, str) else ""
+
+
+def _safe_url(value):
+    from urllib.parse import urlsplit
+
+    if not isinstance(value, str):
+        return None
+
+    try:
+        parsed = urlsplit(value)
+
+        if (
+            parsed.scheme in {"http", "https"}
+            and parsed.hostname
+            and parsed.username is None
+            and parsed.password is None
+        ):
+            return value
+
+    except ValueError:
+        pass
+
+    return None
+
+
 def _verified_color(u: dict):
-    vt = (u.get("verified_type") or "").lower()
+    u = _safe_dict(u)
+    vt = _safe_text(u.get("verified_type")).lower()
+
     if vt == "business":
         return BADGE_GOLD
+
     if vt == "government":
         return BADGE_GOV
-    if u.get("is_blue_verified") or u.get("verified"):
+
+    if (
+        u.get("is_blue_verified") is True
+        or u.get("verified") is True
+    ):
         return BADGE_BLUE
+
     return None
 
 
 def _user_fields(u: dict) -> dict:
-    u = u or {}
-    sn = u.get("screen_name") or ""
+    u = _safe_dict(u)
+    sn = _safe_text(u.get("screen_name")).lstrip("@")
+
     return {
-        "name": u.get("name") or "",
+        "name": _safe_text(u.get("name")),
         "handle": ("@" + sn) if sn else "",
-        "avatar": u.get("profile_image_url_https") or u.get("profile_image_url"),
+        "avatar": (
+            _safe_url(u.get("profile_image_url_https"))
+            or _safe_url(u.get("profile_image_url"))
+        ),
         "verified": _verified_color(u),
     }
 
 
 def _all_media(node: dict, limit: int = 4):
+    node = _safe_dict(node)
     urls = []
-    for m in (node.get("mediaDetails") or []):
-        u = m.get("media_url_https")
-        if u and u not in urls:
-            urls.append(u)
-    if not urls:
-        vid = node.get("video") or {}
-        if vid.get("poster"):
-            urls.append(vid["poster"])
+
+    for media in _safe_list(node.get("mediaDetails")):
+        url = _safe_url(
+            _safe_dict(media).get("media_url_https")
+        )
+
+        if url and url not in urls:
+            urls.append(url)
+
+    video = _safe_dict(node.get("video"))
+    poster = _safe_url(video.get("poster"))
+
+    if poster and poster not in urls:
+        urls.append(poster)
+
     return urls[:limit]
 
 
 def _moving_media(node: dict):
-    """Return normalized X video/animated-GIF metadata, if present."""
-    candidates = []
+    """Normalize syndication moving media safely."""
+    node = _safe_dict(node)
 
-    for media in (node.get("mediaDetails") or []):
-        media_type = (media.get("type") or "").lower()
-        if media_type not in {"video", "animated_gif"}:
-            continue
+    def variants_for(items, type_key, url_key):
+        variants = {}
 
-        info = media.get("video_info") or {}
-        variants = []
+        for item in _safe_list(items):
+            item = _safe_dict(item)
 
-        for variant in (info.get("variants") or []):
-            if variant.get("content_type") != "video/mp4":
+            if item.get(type_key) != "video/mp4":
                 continue
 
-            url = variant.get("url")
+            url = _safe_url(item.get(url_key))
+
             if not url:
                 continue
 
-            variants.append({
-                "url": url,
-                "bitrate": int(variant.get("bitrate") or 0),
-            })
+            bitrate = _fx_nonnegative_int(
+                item.get("bitrate")
+            ) or 0
+
+            variants[url] = max(
+                bitrate, variants.get(url, 0)
+            )
+
+        return sorted(
+            [
+                {"url": url, "bitrate": bitrate}
+                for url, bitrate in variants.items()
+            ],
+            key=lambda item: item["bitrate"],
+            reverse=True,
+        )
+
+    def aspect_ratio(value):
+        values = _safe_list(value)
+
+        if len(values) < 2:
+            return None
+
+        width = _fx_nonnegative_int(values[0])
+        height = _fx_nonnegative_int(values[1])
+
+        return [width, height] if width and height else None
+
+    for media in _safe_list(node.get("mediaDetails")):
+        media = _safe_dict(media)
+        kind = _safe_text(media.get("type")).lower()
+
+        if kind not in {"video", "animated_gif"}:
+            continue
+
+        info = _safe_dict(media.get("video_info"))
+
+        variants = variants_for(
+            info.get("variants"),
+            "content_type",
+            "url",
+        )
 
         if not variants:
             continue
 
-        # Prefer the highest-bitrate MP4. X animated GIFs normally expose
-        # a single bitrate-0 MP4, which naturally wins when it is alone.
-        variants.sort(
-            key=lambda item: item["bitrate"],
-            reverse=True,
-        )
+        original = _safe_dict(media.get("original_info"))
         best = variants[0]
 
-        original = media.get("original_info") or {}
-        aspect = info.get("aspect_ratio") or []
-
-        candidates.append({
-            "kind": "animated_gif" if media_type == "animated_gif" else "video",
+        return {
+            "kind": kind,
             "url": best["url"],
-            "poster": media.get("media_url_https"),
-            "width": int(original.get("width") or 0),
-            "height": int(original.get("height") or 0),
-            "aspect_ratio": aspect[:2] if len(aspect) >= 2 else None,
+            "poster": _safe_url(media.get("media_url_https")),
+            "width": _fx_nonnegative_int(
+                original.get("width")
+            ) or 0,
+            "height": _fx_nonnegative_int(
+                original.get("height")
+            ) or 0,
+            "aspect_ratio": aspect_ratio(
+                info.get("aspect_ratio")
+            ),
             "bitrate": best["bitrate"],
             "variants": variants,
-        })
+        }
 
-    if candidates:
-        return candidates[0]
+    video = _safe_dict(node.get("video"))
 
-    # Some syndication responses expose moving media only through the
-    # normalized top-level "video" object.
-    video = node.get("video") or {}
-    variants = []
-
-    for variant in (video.get("variants") or []):
-        if variant.get("type") != "video/mp4":
-            continue
-
-        url = variant.get("src")
-        if url:
-            variants.append(url)
+    variants = variants_for(
+        video.get("variants"),
+        "type",
+        "src",
+    )
 
     if not variants:
         return None
 
-    content_type = (video.get("contentType") or "").lower()
-    aspect = video.get("aspectRatio") or []
+    best = variants[0]
+    content_type = _safe_text(
+        video.get("contentType")
+    ).lower()
 
     return {
-        "kind": "animated_gif" if content_type == "gif" else "video",
-        "url": variants[0],
-        "variants": [
-            {"url": url, "bitrate": 0}
-            for url in dict.fromkeys(variants)
-        ],
-        "poster": video.get("poster"),
+        "kind": (
+            "animated_gif"
+            if content_type == "gif"
+            else "video"
+        ),
+        "url": best["url"],
+        "poster": _safe_url(video.get("poster")),
         "width": 0,
         "height": 0,
-        "aspect_ratio": aspect[:2] if len(aspect) >= 2 else None,
-        "bitrate": 0,
+        "aspect_ratio": aspect_ratio(
+            video.get("aspectRatio")
+        ),
+        "bitrate": best["bitrate"],
+        "variants": variants,
     }
 
 
@@ -1434,19 +1520,39 @@ async def fetch_x_syndication(tweet_id: str):
 
 
 def _clean_tweet_text(node: dict) -> str:
-    """Strip/expand t.co links: drop self-media and quoted-tweet links,
-    replace real links with their readable display_url."""
-    text = node.get("text") or node.get("full_text") or ""
-    ents = node.get("entities") or {}
-    for u in ents.get("urls", []):
-        tco, disp = u.get("url"), u.get("display_url")
-        exp = u.get("expanded_url") or ""
-        if not tco:
-            continue
-        text = text.replace(tco, "" if "/status/" in exp else (disp or ""))
-    for m in (node.get("mediaDetails") or []) + (ents.get("media") or []):
-        if m.get("url"):
-            text = text.replace(m["url"], "")
+    node = _safe_dict(node)
+
+    text = (
+        _safe_text(node.get("text"))
+        or _safe_text(node.get("full_text"))
+    )
+
+    entities = _safe_dict(node.get("entities"))
+
+    for item in _safe_list(entities.get("urls")):
+        item = _safe_dict(item)
+
+        tco = _safe_text(item.get("url"))
+        display = _safe_text(item.get("display_url"))
+        expanded = _safe_text(item.get("expanded_url"))
+
+        if tco:
+            text = text.replace(
+                tco,
+                "" if "/status/" in expanded else display,
+            )
+
+    media = (
+        _safe_list(node.get("mediaDetails"))
+        + _safe_list(entities.get("media"))
+    )
+
+    for item in media:
+        url = _safe_text(_safe_dict(item).get("url"))
+
+        if url:
+            text = text.replace(url, "")
+
     return re.sub(r"\s+", " ", text).strip()
 
 
@@ -1486,27 +1592,14 @@ async def fetch_x_metadata(tweet_id: str):
 
 
 def _enrichment_metadata(node: dict | None):
-    """Normalize only engagement fields used by Gabriel's X metadata UI."""
-    if not isinstance(node, dict):
-        return {}
-
+    node = _safe_dict(node)
     metadata = {}
 
     for field in ("likes", "replies", "reposts", "views", "bookmarks"):
-        value = node.get(field)
+        value = _fx_nonnegative_int(node.get(field))
 
-        if value is None or isinstance(value, bool):
-            continue
-
-        try:
-            value = int(value)
-        except (TypeError, ValueError):
-            continue
-
-        if value < 0:
-            continue
-
-        metadata[field] = value
+        if value is not None:
+            metadata[field] = value
 
     return metadata
 
@@ -1543,13 +1636,11 @@ def enrich_x_metadata(parsed: dict | None, source: dict | None):
 
 
 def _post_metadata(node: dict | None):
-    """Normalize optional post timestamp and engagement metadata."""
-    if not isinstance(node, dict):
-        return {}
-
+    node = _safe_dict(node)
     metadata = {}
 
-    created_at = node.get("created_at")
+    created_at = _safe_text(node.get("created_at"))
+
     if created_at:
         metadata["created_at"] = created_at
 
@@ -1561,56 +1652,75 @@ def _post_metadata(node: dict | None):
     }
 
     for source, target in field_map.items():
-        value = node.get(source)
-        if value is None:
-            continue
+        value = _fx_nonnegative_int(node.get(source))
 
-        try:
-            value = int(value)
-        except (TypeError, ValueError):
-            continue
+        if value is not None:
+            metadata[target] = value
 
-        metadata[target] = value
+    replies = _fx_nonnegative_int(node.get("reply_count"))
 
-    # Full/main syndication objects expose conversation_count, while quoted
-    # tweet objects may expose the more explicit reply_count. Prefer
-    # reply_count when available and fall back to conversation_count.
-    reply_value = node.get("reply_count")
-    if reply_value is None:
-        reply_value = node.get("conversation_count")
+    if replies is None:
+        replies = _fx_nonnegative_int(
+            node.get("conversation_count")
+        )
 
-    if reply_value is not None:
-        try:
-            metadata["replies"] = int(reply_value)
-        except (TypeError, ValueError):
-            pass
+    if replies is not None:
+        metadata["replies"] = replies
 
     return metadata
 
 
 def parse_syndication(data: dict):
-    """Normalize a tweet-result payload into the fields the cards need."""
-    if not data or not (data.get("text") or data.get("full_text")):
+    """Normalize syndication posts, including media-only posts."""
+    if not isinstance(data, dict):
         return None
-    out = {
-        "id": str(data.get("id_str") or data.get("id") or ""),
-        "main": _user_fields(data.get("user")),
-        "text": _clean_tweet_text(data),
-        "media": _all_media(data),
-        "moving_media": _moving_media(data),
-        "metadata": _post_metadata(data),
-        "quoted": None,
-    }
-    q = data.get("quoted_tweet")
-    if q:
-        out["quoted"] = {
-            "id": str(q.get("id_str") or q.get("id") or ""),
-            **_user_fields(q.get("user")),
-            "text": _clean_tweet_text(q),
-            "media": _all_media(q),
-            "moving_media": _moving_media(q),
-            "metadata": _post_metadata(q),
+
+    def normalize(node):
+        return {
+            "id": str(node.get("id_str") or node.get("id") or ""),
+            "text": _clean_tweet_text(node),
+            "media": _all_media(node),
+            "moving_media": _moving_media(node),
+            "metadata": _post_metadata(node),
         }
+
+    out = normalize(data)
+    out["main"] = _user_fields(data.get("user"))
+    out["quoted"] = None
+
+    q = _safe_dict(data.get("quoted_tweet"))
+
+    if q:
+        quote = normalize(q)
+        quote.update(_user_fields(q.get("user")))
+
+        if (
+            quote["id"]
+            and quote["id"] != out["id"]
+            and (
+                quote["name"]
+                or quote["handle"]
+                or quote["text"]
+                or quote["media"]
+                or quote["moving_media"]
+            )
+        ):
+            out["quoted"] = quote
+
+    if not out["id"]:
+        return None
+
+    if not out["main"]["name"] and not out["main"]["handle"]:
+        return None
+
+    if not (
+        out["text"]
+        or out["media"]
+        or out["moving_media"]
+        or out["quoted"]
+    ):
+        return None
+
     return out
 
 
@@ -1627,16 +1737,13 @@ def _fx_nonnegative_int(value):
 
 
 def _fx_user_fields(author):
-    """Normalize FxTwitter author information."""
-    author = author if isinstance(author, dict) else {}
-    verification = author.get("verification") or {}
-    if not isinstance(verification, dict):
-        verification = {}
-
+    author = _safe_dict(author)
+    verification = _safe_dict(author.get("verification"))
     verified = None
 
     if verification.get("verified") is True:
-        kind = str(verification.get("type") or "").lower()
+        kind = _safe_text(verification.get("type")).lower()
+
         if kind == "business":
             verified = BADGE_GOLD
         elif kind == "government":
@@ -1644,12 +1751,14 @@ def _fx_user_fields(author):
         else:
             verified = BADGE_BLUE
 
-    screen_name = str(author.get("screen_name") or "").lstrip("@")
+    screen_name = _safe_text(
+        author.get("screen_name")
+    ).lstrip("@")
 
     return {
-        "name": author.get("name") or "",
+        "name": _safe_text(author.get("name")),
         "handle": ("@" + screen_name) if screen_name else "",
-        "avatar": author.get("avatar_url"),
+        "avatar": _safe_url(author.get("avatar_url")),
         "verified": verified,
     }
 
@@ -1683,39 +1792,79 @@ def _fx_post_metadata(node):
 
 
 def _fx_media_items(node):
-    """Return ordered media without duplicating provider collections."""
-    media = node.get("media") or {}
+    """Reconcile ordered FxTwitter media collections."""
+    from copy import deepcopy
 
-    if not isinstance(media, dict):
-        return []
-
-    items = media.get("all")
-
-    if not isinstance(items, list) or not items:
-        items = []
-        for field in ("photos", "videos"):
-            collection = media.get(field)
-            if isinstance(collection, list):
-                items.extend(collection)
+    media = _safe_dict(
+        _safe_dict(node).get("media")
+    )
 
     result = []
-    seen = set()
+    identities = {}
 
-    for item in items:
-        if not isinstance(item, dict):
-            continue
+    for field in ("all", "photos", "videos"):
+        for item in _safe_list(media.get(field)):
+            if not isinstance(item, dict):
+                continue
 
-        key = item.get("id") or item.get("url")
-        if not key:
-            continue
+            media_id = item.get("id")
+            url = _safe_url(item.get("url"))
 
-        key = str(key)
+            keys = []
 
-        if key in seen:
-            continue
+            if isinstance(media_id, (str, int)) and media_id:
+                keys.append(("id", str(media_id)))
 
-        seen.add(key)
-        result.append(item)
+            if url:
+                keys.append(("url", url))
+
+            if not keys:
+                continue
+
+            matches = {
+                identities[key]
+                for key in keys
+                if key in identities
+            }
+
+            if len(matches) > 1:
+                continue
+
+            if matches:
+                index = next(iter(matches))
+                existing = result[index]
+
+                old_id = existing.get("id")
+
+                if (
+                    old_id and media_id
+                    and str(old_id) != str(media_id)
+                ):
+                    continue
+
+                for key, value in item.items():
+                    if not existing.get(key):
+                        existing[key] = deepcopy(value)
+
+                formats = _safe_list(
+                    existing.get("formats")
+                )
+
+                for variant in _safe_list(
+                    item.get("formats")
+                ):
+                    if variant not in formats:
+                        formats.append(deepcopy(variant))
+
+                if formats:
+                    existing["formats"] = formats
+
+            else:
+                index = len(result)
+                result.append(deepcopy(item))
+
+            for key in keys:
+                identities[key] = index
 
     return result
 
@@ -1734,7 +1883,9 @@ def _fx_all_media(node, limit=4):
         else:
             continue
 
-        if isinstance(url, str) and url and url not in urls:
+        url = _safe_url(url)
+
+        if url and url not in urls:
             urls.append(url)
 
     return urls[:limit]
@@ -1762,9 +1913,9 @@ def _fx_moving_media(node):
             if str(variant.get("container") or "").lower() != "mp4":
                 continue
 
-            url = variant.get("url")
+            url = _safe_url(variant.get("url"))
 
-            if not isinstance(url, str) or not url or url in seen:
+            if not url or url in seen:
                 continue
 
             seen.add(url)
@@ -1776,7 +1927,7 @@ def _fx_moving_media(node):
                 ) or 0,
             })
 
-        direct = item.get("url")
+        direct = _safe_url(item.get("url"))
         media_format = str(item.get("format") or "").lower()
 
         if (
@@ -1813,7 +1964,7 @@ def _fx_moving_media(node):
                 else "video"
             ),
             "url": best["url"],
-            "poster": item.get("thumbnail_url"),
+            "poster": _safe_url(item.get("thumbnail_url")),
             "width": width,
             "height": height,
             "aspect_ratio": [width, height] if width and height else None,
@@ -1883,6 +2034,72 @@ def parse_fxtwitter(data, expected_id):
 
 
 
+
+def _reconcile_moving_media(primary, fallback):
+    """Merge variants only when media identity is established."""
+    from copy import deepcopy
+
+    if not primary:
+        return deepcopy(fallback)
+
+    if not fallback:
+        return primary
+
+    if primary.get("kind") != fallback.get("kind"):
+        return primary
+
+    primary_urls = set(moving_media_urls(primary))
+    fallback_urls = set(moving_media_urls(fallback))
+
+    # A shared post ID alone does not establish video identity.
+    if not primary_urls.intersection(fallback_urls):
+        return primary
+
+    variants = {}
+
+    for moving in (primary, fallback):
+        url = _safe_url(moving.get("url"))
+
+        if url:
+            bitrate = _fx_nonnegative_int(
+                moving.get("bitrate")
+            ) or 0
+
+            variants[url] = max(
+                bitrate, variants.get(url, 0)
+            )
+
+        for variant in _safe_list(moving.get("variants")):
+            variant = _safe_dict(variant)
+            url = _safe_url(variant.get("url"))
+
+            if url:
+                bitrate = _fx_nonnegative_int(
+                    variant.get("bitrate")
+                ) or 0
+
+                variants[url] = max(
+                    bitrate, variants.get(url, 0)
+                )
+
+    result = deepcopy(primary)
+
+    result["variants"] = sorted(
+        [
+            {"url": url, "bitrate": bitrate}
+            for url, bitrate in variants.items()
+        ],
+        key=lambda item: item["bitrate"],
+        reverse=True,
+    )
+
+    for field in ("poster", "width", "height", "aspect_ratio"):
+        if not result.get(field) and fallback.get(field):
+            result[field] = deepcopy(fallback[field])
+
+    return result
+
+
 def _merge_x_post_fields(target, fallback):
     """Recover missing fields without replacing existing post content."""
     if not isinstance(target, dict) or not isinstance(fallback, dict):
@@ -1900,8 +2117,10 @@ def _merge_x_post_fields(target, fallback):
     if not target.get("media") and fallback.get("media"):
         target["media"] = list(fallback["media"])
 
-    if not target.get("moving_media") and fallback.get("moving_media"):
-        target["moving_media"] = fallback["moving_media"].copy()
+    target["moving_media"] = _reconcile_moving_media(
+        target.get("moving_media"),
+        fallback.get("moving_media"),
+    )
 
     metadata = target.setdefault("metadata", {})
 
