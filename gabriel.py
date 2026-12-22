@@ -1609,6 +1609,274 @@ def parse_syndication(data: dict):
     return out
 
 
+
+def _fx_nonnegative_int(value):
+    """Normalize optional non-negative integer values."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        value = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if value >= 0 else None
+
+
+def _fx_user_fields(author):
+    """Normalize FxTwitter author information."""
+    author = author if isinstance(author, dict) else {}
+    verification = author.get("verification") or {}
+    if not isinstance(verification, dict):
+        verification = {}
+
+    verified = None
+
+    if verification.get("verified") is True:
+        kind = str(verification.get("type") or "").lower()
+        if kind == "business":
+            verified = BADGE_GOLD
+        elif kind == "government":
+            verified = BADGE_GOV
+        else:
+            verified = BADGE_BLUE
+
+    screen_name = str(author.get("screen_name") or "").lstrip("@")
+
+    return {
+        "name": author.get("name") or "",
+        "handle": ("@" + screen_name) if screen_name else "",
+        "avatar": author.get("avatar_url"),
+        "verified": verified,
+    }
+
+
+def _fx_post_metadata(node):
+    """Normalize FxTwitter timestamps and engagement metadata."""
+    from datetime import datetime, timezone
+
+    metadata = _enrichment_metadata(node)
+    timestamp = _fx_nonnegative_int(node.get("created_timestamp"))
+
+    if timestamp is not None:
+        try:
+            metadata["created_at"] = datetime.fromtimestamp(
+                timestamp, timezone.utc
+            ).isoformat()
+        except (ValueError, OverflowError, OSError):
+            pass
+
+    if "created_at" not in metadata:
+        created = node.get("created_at")
+        if isinstance(created, str) and created:
+            try:
+                metadata["created_at"] = datetime.strptime(
+                    created, "%a %b %d %H:%M:%S %z %Y"
+                ).isoformat()
+            except ValueError:
+                pass
+
+    return metadata
+
+
+def _fx_media_items(node):
+    """Return ordered media without duplicating provider collections."""
+    media = node.get("media") or {}
+
+    if not isinstance(media, dict):
+        return []
+
+    items = media.get("all")
+
+    if not isinstance(items, list) or not items:
+        items = []
+        for field in ("photos", "videos"):
+            collection = media.get(field)
+            if isinstance(collection, list):
+                items.extend(collection)
+
+    result = []
+    seen = set()
+
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+
+        key = item.get("id") or item.get("url")
+        if not key:
+            continue
+
+        key = str(key)
+
+        if key in seen:
+            continue
+
+        seen.add(key)
+        result.append(item)
+
+    return result
+
+
+def _fx_all_media(node, limit=4):
+    """Normalize photo URLs and moving-media posters."""
+    urls = []
+
+    for item in _fx_media_items(node):
+        kind = str(item.get("type") or "").lower()
+
+        if kind in {"video", "gif", "animated_gif"}:
+            url = item.get("thumbnail_url")
+        elif kind in {"photo", "image"}:
+            url = item.get("url")
+        else:
+            continue
+
+        if isinstance(url, str) and url and url not in urls:
+            urls.append(url)
+
+    return urls[:limit]
+
+
+def _fx_moving_media(node):
+    """Normalize moving media and retain alternative MP4 variants."""
+    for item in _fx_media_items(node):
+        kind = str(item.get("type") or "").lower()
+
+        if kind not in {"video", "gif", "animated_gif"}:
+            continue
+
+        variants = []
+        seen = set()
+
+        formats = item.get("formats") or []
+        if not isinstance(formats, list):
+            formats = []
+
+        for variant in formats:
+            if not isinstance(variant, dict):
+                continue
+
+            if str(variant.get("container") or "").lower() != "mp4":
+                continue
+
+            url = variant.get("url")
+
+            if not isinstance(url, str) or not url or url in seen:
+                continue
+
+            seen.add(url)
+
+            variants.append({
+                "url": url,
+                "bitrate": _fx_nonnegative_int(
+                    variant.get("bitrate")
+                ) or 0,
+            })
+
+        direct = item.get("url")
+        media_format = str(item.get("format") or "").lower()
+
+        if (
+            isinstance(direct, str)
+            and direct
+            and direct not in seen
+            and (
+                media_format == "video/mp4"
+                or direct.split("?", 1)[0].lower().endswith(".mp4")
+            )
+        ):
+            variants.append({
+                "url": direct,
+                "bitrate": 0,
+            })
+
+        if not variants:
+            continue
+
+        variants.sort(
+            key=lambda variant: variant["bitrate"],
+            reverse=True,
+        )
+
+        best = variants[0]
+
+        width = _fx_nonnegative_int(item.get("width")) or 0
+        height = _fx_nonnegative_int(item.get("height")) or 0
+
+        return {
+            "kind": (
+                "animated_gif"
+                if kind in {"gif", "animated_gif"}
+                else "video"
+            ),
+            "url": best["url"],
+            "poster": item.get("thumbnail_url"),
+            "width": width,
+            "height": height,
+            "aspect_ratio": [width, height] if width and height else None,
+            "bitrate": best["bitrate"],
+            "variants": variants,
+        }
+
+    return None
+
+
+def parse_fxtwitter(data, expected_id):
+    """Normalize an FxTwitter status into Gabriel's existing post model."""
+    if not isinstance(data, dict):
+        return None
+
+    post_id = str(data.get("id") or "")
+
+    if not post_id or post_id != str(expected_id):
+        return None
+
+    author = _fx_user_fields(data.get("author"))
+    text = data.get("text")
+
+    if not isinstance(text, str):
+        text = ""
+
+    media = _fx_all_media(data)
+    moving = _fx_moving_media(data)
+
+    quoted = None
+    quote = data.get("quote")
+
+    if isinstance(quote, dict) and quote.get("id"):
+        quote_id = str(quote["id"])
+
+        if quote_id != post_id:
+            quote_text = quote.get("text")
+
+            quoted = {
+                "id": quote_id,
+                **_fx_user_fields(quote.get("author")),
+                "text": (
+                    quote_text.strip()
+                    if isinstance(quote_text, str)
+                    else ""
+                ),
+                "media": _fx_all_media(quote),
+                "moving_media": _fx_moving_media(quote),
+                "metadata": _fx_post_metadata(quote),
+            }
+
+    if not author["name"] and not author["handle"]:
+        return None
+
+    if not text.strip() and not media and not moving and not quoted:
+        return None
+
+    return {
+        "id": post_id,
+        "main": author,
+        "text": text.strip(),
+        "media": media,
+        "moving_media": moving,
+        "metadata": _fx_post_metadata(data),
+        "quoted": quoted,
+    }
+
+
 async def download_moving_media(url: str | None, destination: Path):
     """Download moving media with a hard size cap."""
     if not url:
