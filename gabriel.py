@@ -1955,6 +1955,35 @@ def merge_x_post(primary, fallback):
     return primary
 
 
+
+def requested_x_status_id(url):
+    """Recognize X status identity independently of page metadata."""
+    from urllib.parse import urlsplit
+
+    try:
+        parsed = urlsplit(url)
+
+        if parsed.scheme not in {"http", "https"}:
+            return None
+
+        host = (parsed.hostname or "").lower()
+
+        if not is_x_host(host):
+            return None
+
+        import re
+
+        match = re.fullmatch(
+            r"/(?:[^/]+/status|i/web/status)/([0-9]+)(?:/.*)?",
+            parsed.path,
+        )
+
+        return match.group(1) if match else None
+
+    except (TypeError, ValueError):
+        return None
+
+
 async def resolve_x_post(tweet_id):
     """Resolve X posts through primary and fallback providers."""
     if not tweet_id:
@@ -2595,17 +2624,42 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
     animated_args = None
 
     try:
-        page_html, final = await fetch_html(url)
+        original_x_id = requested_x_status_id(url)
+
+        try:
+            page_html, final = await fetch_html(url)
+
+        except Exception as exc:
+            if not original_x_id:
+                raise
+
+            log.warning(
+                "x page retrieval failed for %s; trying providers: %s",
+                original_x_id, exc,
+            )
+
+            page_html, final = "", url
+
         meta = extract_metadata(page_html, final)
         og = await fetch_image(meta["image"])
         big = og is not None and min(og.size) >= MIN_HERO_PX
         post_text = None
 
-        if is_social_post(meta["domain"], meta["title"]):
+        final_x_id = requested_x_status_id(final)
+
+        tweet_id = original_x_id or final_x_id
+
+        if tweet_id or is_social_post(meta["domain"], meta["title"]):
             syn = None
-            if is_x_host(meta["domain"]):
-                tweet_id = _extract_tweet_id(final)
+
+            if tweet_id:
                 syn = await resolve_x_post(tweet_id)
+
+                if syn:
+                    meta["domain"] = "x.com"
+
+                    if original_x_id:
+                        final = url
 
             if syn:                              # richer X path: real avatars, verified, quote
                 post_text = syn["text"]
