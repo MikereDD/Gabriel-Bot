@@ -1442,11 +1442,7 @@ def _clean_tweet_text(node: dict) -> str:
 
 
 async def fetch_x_metadata(tweet_id: str):
-    """Fetch optional engagement metadata from FxTwitter.
-
-    This is enrichment only. Failure must never prevent an X card from being
-    generated from the primary syndication payload.
-    """
+    """Fetch FxTwitter status data for enrichment or full fallback."""
     if not tweet_id:
         return None
 
@@ -1875,6 +1871,153 @@ def parse_fxtwitter(data, expected_id):
         "metadata": _fx_post_metadata(data),
         "quoted": quoted,
     }
+
+
+
+def _merge_x_post_fields(target, fallback):
+    """Recover missing fields without replacing existing post content."""
+    if not isinstance(target, dict) or not isinstance(fallback, dict):
+        return False
+
+    target_id = str(target.get("id") or "")
+    fallback_id = str(fallback.get("id") or "")
+
+    if not target_id or target_id != fallback_id:
+        return False
+
+    if not target.get("text") and fallback.get("text"):
+        target["text"] = fallback["text"]
+
+    if not target.get("media") and fallback.get("media"):
+        target["media"] = list(fallback["media"])
+
+    if not target.get("moving_media") and fallback.get("moving_media"):
+        target["moving_media"] = fallback["moving_media"].copy()
+
+    metadata = target.setdefault("metadata", {})
+
+    for key, value in fallback.get("metadata", {}).items():
+        if metadata.get(key) is None:
+            metadata[key] = value
+
+    return True
+
+
+def _merge_x_author_fields(target, fallback):
+    """Recover missing author fields without changing known identity."""
+    if not isinstance(target, dict) or not isinstance(fallback, dict):
+        return
+
+    target_handle = target.get("handle")
+    fallback_handle = fallback.get("handle")
+
+    if (
+        target_handle
+        and fallback_handle
+        and target_handle.casefold() != fallback_handle.casefold()
+    ):
+        return
+
+    for key in ("name", "handle", "avatar"):
+        if not target.get(key) and fallback.get(key):
+            target[key] = fallback[key]
+
+
+def merge_x_post(primary, fallback):
+    """Enrich matching normalized posts while preserving their hierarchy."""
+    if not _merge_x_post_fields(primary, fallback):
+        return primary
+
+    _merge_x_author_fields(
+        primary.get("main"),
+        fallback.get("main"),
+    )
+
+    primary_quote = primary.get("quoted")
+    fallback_quote = fallback.get("quoted")
+
+    if primary_quote is None and isinstance(fallback_quote, dict):
+        primary["quoted"] = fallback_quote.copy()
+
+    elif isinstance(primary_quote, dict) and isinstance(fallback_quote, dict):
+        if _merge_x_post_fields(primary_quote, fallback_quote):
+            _merge_x_author_fields(primary_quote, fallback_quote)
+
+    return primary
+
+
+async def resolve_x_post(tweet_id):
+    """Resolve X posts through primary and fallback providers."""
+    if not tweet_id:
+        return None
+
+    tweet_id = str(tweet_id)
+    primary = None
+    raw_fx = None
+    fallback = None
+
+    try:
+        primary = parse_syndication(
+            await fetch_x_syndication(tweet_id)
+        )
+
+        if primary and primary.get("id") != tweet_id:
+            log.warning(
+                "x syndication identity mismatch for %s",
+                tweet_id,
+            )
+            primary = None
+
+    except Exception as exc:
+        log.warning(
+            "x syndication normalization failed for %s: %s",
+            tweet_id, exc,
+        )
+
+    try:
+        raw_fx = await fetch_x_metadata(tweet_id)
+        fallback = parse_fxtwitter(raw_fx, tweet_id)
+
+    except Exception as exc:
+        log.warning(
+            "x fxtwitter normalization failed for %s: %s",
+            tweet_id, exc,
+        )
+
+    if primary:
+        if fallback:
+            merge_x_post(primary, fallback)
+
+        # Preserve the existing engagement enrichment behavior.
+        if isinstance(raw_fx, dict):
+            if str(raw_fx.get("id") or "") == tweet_id:
+                enrich_x_metadata(primary, raw_fx)
+
+        log.info(
+            "x post %s resolved via syndication; moving=%s quote=%s",
+            tweet_id,
+            bool(primary.get("moving_media")),
+            bool(primary.get("quoted")),
+        )
+
+        return primary
+
+    if fallback:
+        log.info(
+            "x post %s resolved via fxtwitter fallback; moving=%s quote=%s",
+            tweet_id,
+            bool(fallback.get("moving_media")),
+            bool(fallback.get("quoted")),
+        )
+
+        return fallback
+
+    log.warning(
+        "x post %s unavailable from both providers; using OG fallback",
+        tweet_id,
+    )
+
+    return None
 
 
 async def download_moving_media(url: str | None, destination: Path):
@@ -2309,16 +2452,7 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
             syn = None
             if is_x_host(meta["domain"]):
                 tweet_id = _extract_tweet_id(final)
-                syn = parse_syndication(
-                    await fetch_x_syndication(tweet_id)
-                )
-
-                # FxTwitter is optional metadata enrichment only. Syndication
-                # remains the canonical X post/media source, so enrichment
-                # failure must never prevent Gabriel from rendering the card.
-                if syn:
-                    enrichment = await fetch_x_metadata(tweet_id)
-                    enrich_x_metadata(syn, enrichment)
+                syn = await resolve_x_post(tweet_id)
 
             if syn:                              # richer X path: real avatars, verified, quote
                 post_text = syn["text"]
