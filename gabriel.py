@@ -2828,6 +2828,87 @@ def build_caption(title: str, url: str) -> str:
     return "\n".join(parts)
 
 
+def _caption_truncate(value, limit):
+    """Truncate visible text conservatively using UTF-16 units."""
+    value = (value or "").strip()
+
+    if limit <= 0:
+        return ""
+
+    if len(value.encode("utf-16-le")) // 2 <= limit:
+        return value
+
+    result = []
+    remaining = limit - 1
+
+    for character in value:
+        units = 2 if ord(character) > 0xFFFF else 1
+
+        if units > remaining:
+            break
+
+        result.append(character)
+        remaining -= units
+
+    return "".join(result).rstrip() + "\u2026"
+
+
+def build_x_caption(author, handle, text, url):
+    """Build a compact, linked Telegram caption for an X post."""
+    import re
+
+    post_id = requested_x_status_id(url)
+
+    if not post_id:
+        return build_post_caption(author, text, url)
+
+    author = author.strip() if isinstance(author, str) else ""
+    handle = handle.strip().lstrip("@") if isinstance(handle, str) else ""
+    text = text.strip() if isinstance(text, str) else ""
+
+    valid_handle = bool(
+        re.fullmatch(r"[A-Za-z0-9_]{1,15}", handle)
+    )
+
+    post_url = f"https://x.com/i/web/status/{post_id}"
+
+    if valid_handle:
+        profile_url = f"https://x.com/{handle}"
+        post_url = f"{profile_url}/status/{post_id}"
+
+        if author and author.casefold() != handle.casefold():
+            suffix = f" (@{handle})"
+            name = _caption_truncate(
+                author,
+                160 - len(suffix),
+            ) + suffix
+        else:
+            name = f"@{handle}"
+
+        heading = (
+            f'<a href="{html.escape(profile_url, quote=True)}">'
+            f'{html.escape(name)}</a>'
+        )
+    else:
+        name = _caption_truncate(author, 160)
+        heading = f"<b>{html.escape(name)}</b>" if name else ""
+
+    heading_units = len(name.encode("utf-16-le")) // 2
+
+    if text:
+        budget = 1024 - heading_units - bool(heading) - 2
+        visible = "\u201c" + _caption_truncate(text, budget) + "\u201d"
+    else:
+        visible = "\U0001f517"
+
+    post_link = (
+        f'<a href="{html.escape(post_url, quote=True)}">'
+        f'{html.escape(visible)}</a>'
+    )
+
+    return "\n".join(part for part in (heading, post_link) if part)
+
+
 def build_post_caption(title: str, text: str, url: str) -> str:
     """Caption for posts: title line, the post text in quotes, then the link."""
     parts = []
@@ -2875,6 +2956,8 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
     animated = None
     animated_kind = None
     animated_args = None
+    x_caption_author = None
+    x_caption_handle = None
 
     try:
         original_x_id = requested_x_status_id(url)
@@ -2916,6 +2999,8 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             if syn:                              # richer X path: real avatars, verified, quote
                 post_text = syn["text"]
+                x_caption_author = syn["main"]["name"]
+                x_caption_handle = syn["main"]["handle"]
                 main_av = await fetch_image(syn["main"]["avatar"])
                 media_imgs = [
                     im for im in
@@ -2975,6 +3060,9 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else:                                # OG fallback (X without syndication, or t.me)
                 author, handle, text = parse_post(meta, final)
                 post_text = text
+                if tweet_id and final_x_id == tweet_id:
+                    x_caption_author = author
+                    x_caption_handle = handle
                 png = await asyncio.to_thread(
                     render_post_card,
                     author,
@@ -3003,10 +3091,18 @@ async def handle_url(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     title = meta["title"] or meta["domain"]
     link = "" if _is_telegram_host(meta["domain"]) else clean_url(final)
-    caption = (
-        build_post_caption(title, post_text, link)
-        if post_text else build_caption(title, link)
-    )
+    if tweet_id:
+        caption = build_x_caption(
+            x_caption_author,
+            x_caption_handle,
+            post_text if syn or final_x_id == tweet_id else None,
+            url if original_x_id else final,
+        )
+    else:
+        caption = (
+            build_post_caption(title, post_text, link)
+            if post_text else build_caption(title, link)
+        )
 
     # Try the moving-card path only after the normal static card has been
     # built successfully. Static PNG remains the fallback for every failure.

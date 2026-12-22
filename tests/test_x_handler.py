@@ -314,5 +314,175 @@ class XHandlerTests(unittest.IsolatedAsyncioTestCase):
         self.assert_video_delivery()
 
 
+    def assert_linked_caption(self, delivery, media_only=False):
+        from test_x_captions import CaptionParser
+
+        kwargs = delivery.call_args.kwargs
+        caption = CaptionParser(kwargs["caption"])
+
+        self.assertEqual(kwargs["parse_mode"], g.ParseMode.HTML)
+        self.assertEqual(
+            caption.links,
+            [
+                "https://x.com/test_author",
+                URL,
+            ],
+        )
+        self.assertNotIn("https://", caption.visible)
+        self.assertIn("@test_author", caption.visible)
+
+        if media_only:
+            self.assertTrue(caption.visible.endswith("🔗"))
+        else:
+            self.assertTrue(caption.visible.endswith("”"))
+
+        return caption
+
+    async def test_linked_video_caption(self):
+        await self.run_handler()
+        self.assert_video_delivery()
+        self.assert_linked_caption(self.msg.reply_video)
+
+    async def test_linked_gif_caption(self):
+        self.status["media"]["videos"][0]["type"] = "gif"
+
+        await self.run_handler()
+
+        self.msg.reply_animation.assert_awaited_once()
+        self.assert_linked_caption(self.msg.reply_animation)
+
+    async def test_linked_static_caption(self):
+        self.status.pop("media", None)
+
+        await self.run_handler()
+
+        self.assert_static_delivery()
+        self.assert_linked_caption(self.msg.reply_photo)
+
+    async def test_media_only_video_caption(self):
+        self.status["text"] = ""
+        self.status["raw_text"] = ""
+
+        await self.run_handler()
+
+        self.assert_video_delivery()
+        self.assert_linked_caption(
+            self.msg.reply_video,
+            media_only=True,
+        )
+
+    async def test_media_only_static_fallback_caption(self):
+        self.status["text"] = ""
+        self.status["raw_text"] = ""
+        self.download.side_effect = None
+        self.download.return_value = None
+
+        await self.run_handler()
+
+        self.assert_static_delivery()
+        self.assert_linked_caption(
+            self.msg.reply_photo,
+            media_only=True,
+        )
+
+    async def test_linked_quote_caption_targets_main_post(self):
+        self.status["quote"] = make_status(QUOTE_ID)
+        self.status["quote"]["text"] = "Quoted post"
+
+        await self.run_handler()
+
+        self.quote.assert_called_once()
+        self.assert_static_delivery()
+
+        caption = self.assert_linked_caption(
+            self.msg.reply_photo
+        )
+
+        self.assertNotIn(QUOTE_ID, "".join(caption.links))
+
+    async def test_upload_fallback_preserves_caption(self):
+        self.msg.reply_video.side_effect = RuntimeError(
+            "Upload failed"
+        )
+
+        await self.run_handler()
+
+        self.msg.reply_video.assert_awaited_once()
+        self.msg.reply_photo.assert_awaited_once()
+
+        self.assertEqual(
+            self.msg.reply_video.call_args.kwargs["caption"],
+            self.msg.reply_photo.call_args.kwargs["caption"],
+        )
+
+        self.assert_linked_caption(self.msg.reply_photo)
+
+    async def test_redirect_link_targets_original_post(self):
+        self.html.return_value = (
+            "",
+            f"https://x.com/other_author/status/{QUOTE_ID}",
+        )
+
+        await self.run_handler()
+
+        self.assert_video_delivery()
+        self.assert_linked_caption(self.msg.reply_video)
+
+    async def test_unresolved_redirect_has_no_false_attribution(self):
+        from test_x_captions import CaptionParser
+
+        self.fx.return_value = None
+        self.html.return_value = (
+            "",
+            f"https://x.com/other_author/status/{QUOTE_ID}",
+        )
+
+        await self.run_handler()
+
+        self.assert_static_delivery()
+
+        caption = CaptionParser(
+            self.msg.reply_photo.call_args.kwargs["caption"]
+        )
+
+        self.assertEqual(caption.visible, "🔗")
+        self.assertEqual(
+            caption.links,
+            [f"https://x.com/i/web/status/{POST_ID}"],
+        )
+
+    async def test_non_x_handler_caption_unchanged(self):
+        url = "https://example.com/article"
+
+        self.msg.text = url
+        self.html.return_value = ("", url)
+
+        metadata = {
+            "title": "Example article",
+            "description": "Example description",
+            "domain": "example.com",
+            "image": None,
+            "favicon": None,
+        }
+
+        self.mock("extract_metadata", return_value=metadata)
+        self.mock(
+            "fetch_favicon",
+            async_mock=True,
+            return_value=None,
+        )
+        self.mock("render_card", return_value=STATIC_CARD)
+
+        await self.run_handler()
+
+        self.assert_static_delivery()
+
+        self.assertEqual(
+            self.msg.reply_photo.call_args.kwargs["caption"],
+            g.build_caption("Example article", url),
+        )
+
+
+
 if __name__ == "__main__":
     unittest.main()
