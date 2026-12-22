@@ -5,6 +5,31 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.11.1] - 2026-12-21
+
+### Added
+- Added full FxTwitter post normalization and provider fallback for X/Twitter cards.
+- Added alternative MP4 quality selection when preferred moving-media downloads fail validation.
+- Added FFmpeg-based poster recovery when video thumbnails are missing or unavailable.
+- Added 97 automated regression tests covering provider normalization, resolution, media acquisition, URL identity, handler routing, and logging security.
+
+### Changed
+- Unified X provider resolution while preserving independent main and quoted post identities.
+- Hardened provider payload validation, media deduplication, and compatible video variant reconciliation.
+- Preserved existing animated, static, and nested multi-post card layouts.
+- Reduced routine HTTP transport logging while retaining application diagnostics.
+
+### Fixed
+- Fixed X posts falling back to text-only cards when syndication is unavailable but FxTwitter provides video media.
+- Fixed moving-media recovery when a video poster is unavailable.
+- Fixed X status resolution when HTML retrieval fails or redirects alter the original post identity.
+- Improved recovery from malformed provider responses and unavailable media variants.
+
+### Security
+- Added Telegram credential redaction to application logging handlers.
+- Suppressed routine HTTP transport logs that could expose Telegram bot tokens.
+- Added regression coverage for credential redaction, exception messages, and logging configuration.
+
 ## [0.11.0] - 2026-09-15
 
 ### Added
@@ -215,7 +240,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Card rendering runs in a worker thread to avoid blocking the event loop;
   `HTTPXRequest` timeouts configured for Telegram I/O.
 
-[Unreleased]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.11.1...HEAD
+[0.11.1]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/MikereDD/Gabriel-Bot/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.9.0...v0.10.0
 [0.9.0]: https://github.com/MikereDD/Gabriel-Bot/compare/cardbot-v0.8.3...cardbot-v0.9.0

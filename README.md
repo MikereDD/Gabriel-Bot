@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.11.0-blue">
+  <img alt="Version" src="https://img.shields.io/badge/version-0.11.1-blue">
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-3776AB">
   <img alt="Platform" src="https://img.shields.io/badge/platform-Telegram-26A5E4">
   <img alt="Rendering" src="https://img.shields.io/badge/rendering-Pillow-5A45FF">
@@ -35,8 +35,10 @@ Gabriel currently supports:
 - source favicons and domain labels
 - hero-image validation, cover cropping, and text-only fallback
 - post-oriented layouts for X/Twitter and Telegram links
-- richer X quote-post rendering through the syndication endpoint, with normal metadata fallback
+- resilient X post and quote-post rendering through syndication and FxTwitter, with normal metadata fallback
 - animated Gabriel cards for X/Twitter GIF-style media
+- automatic video quality fallback and missing-poster recovery
+- credential-redacted application logging
 - Gabriel-branded video cards for X/Twitter video, including audio when present
 - static fallback when moving-media acquisition or rendering is unavailable
 - inline color emoji when a compatible system font is available
@@ -169,7 +171,11 @@ Gabriel/
 
 Gabriel prefers page-provided Open Graph/Twitter metadata and falls back to normal HTML title/description fields. Small or invalid hero images are skipped rather than enlarged into poor-quality artwork.
 
-X/Twitter posts can use an unofficial syndication endpoint for richer author, quote-post, verification, and media information. That endpoint can change or disappear without notice; Gabriel retains a normal metadata fallback so the whole bot does not depend on it.
+X/Twitter posts use an unofficial syndication endpoint and FxTwitter to retrieve author, text, quote-post, verification, engagement, and media information. If syndication is unavailable or incomplete, Gabriel can recover post information and moving media through FxTwitter while preserving the original post identity. Gabriel also retains normal metadata fallback when neither provider is usable.
+
+Video acquisition supports alternative MP4 quality variants when the preferred variant cannot be downloaded or validated. Missing video posters can be recovered from downloaded media using FFmpeg. Static cards remain available when animated rendering cannot be completed.
+
+Both external providers are unofficial and may change or become unavailable without notice.
 
 For moving X media, Gabriel downloads the selected MP4 to temporary storage, probes it with ffprobe, composites it into the Gabriel post-card layout with FFmpeg, preserves audio for normal video, and sends silent GIF-style media as a Telegram animation. If that path fails, Gabriel falls back to the static poster card.
 
